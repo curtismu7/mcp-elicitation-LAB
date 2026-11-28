@@ -11,6 +11,7 @@ import ShelfLink from "./components/ShelfLink.jsx";
 import VerifyMark from "./components/VerifyMark.jsx";
 import TopMenu, { applyFontSize } from "./top-menu/TopMenu.jsx";
 import TalkTrackDialog from "./talk-track/TalkTrackDialog.jsx";
+import ModeModal from "./mode-modal/ModeModal.jsx";
 import { workspaceId } from "./workspace.js";
 import fs from "node:fs";
 import PrivilegeCheck from "./privilege-check/PrivilegeCheck.jsx";
@@ -30,8 +31,8 @@ function initialTheme() {
   return "auto";
 }
 const LIVE_FALLBACK = "Live mode is not available in this lab. It stays on Mock.";
-// The banner is never blank and always names the mode. This lab only has mock; the same text shows in presenter mode.
-export const BANNER = "MOCK mode, simulated. The MCP server and the MCP client here are both mocks running inside this app. No URL you see is ever opened or fetched, and nothing leaves this machine. Real MCP clients were not probed, and the spec pages this lab did not read are UNVERIFIED.";
+// The Real-or-mock modal's line (shared/mode-modal). This lab only has mock (its /api/info says so and Live is refused), so the mode is fixed; the UNVERIFIED hedge stays.
+export const MOCK_LINE = "MOCK mode, simulated: the MCP server and the MCP client are both mocks inside this app, and no URL you see is ever opened or fetched. Real MCP clients were not probed, and the spec pages this lab did not read are UNVERIFIED.";
 const hashScenario = () => { const m = /^#scenario-([a-z0-9-]{1,40})$/.exec(window.location.hash); return m ? m[1] : null; };
 
 export default function App() {
@@ -151,7 +152,6 @@ export default function App() {
       </header>
 
       <main id="main">
-        <p className="banner" role="note" data-state="mock" data-testid="banner">{BANNER}</p>
         {liveMsg && <p className="field-error" role="status" data-testid="live-refusal">{liveMsg}</p>}
         {!presenter && <p className="intro">An MCP server in the middle of a tool call needs more from the person. It asks the client, in <strong>form</strong> mode or <strong>URL</strong> mode, and the person can accept, decline or cancel. Pick a scenario, change what the client declares, and watch the messages, the dialog and the rules.</p>}
 
@@ -204,6 +204,7 @@ export default function App() {
         {!presenter && <SpecPanel spec={spec} />}
       </main>
       <TalkTrackDialog isOpen={talkOpen} onClose={() => setTalkOpen(false)} talk={talk ?? []} />
+      <ModeModal mode="mock" lines={{ mock: MOCK_LINE }} storageKey="mel-mode" />
 
     </div>
   );

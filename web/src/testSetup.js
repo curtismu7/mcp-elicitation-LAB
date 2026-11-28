@@ -15,6 +15,9 @@ for (const name of ["localStorage", "sessionStorage"]) {
   }
 }
 
+// The Real-or-mock modal remembers a dismissal in sessionStorage; start every test with none.
+afterEach(() => { try { sessionStorage.clear(); } catch { /* none */ } });
+
 // React Flow (and the vendored diagram kit's label layer) measure the DOM with a ResizeObserver, which jsdom lacks.
 class RO { observe() {} unobserve() {} disconnect() {} }
 globalThis.ResizeObserver ??= RO;
