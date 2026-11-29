@@ -30,7 +30,9 @@ export { DEMO, SPEC_SOURCES };
 
 const WEB_DIST = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../web/dist');
 
-export function createApp({ health = createHealth(), workspaces = createWorkspaces(), webDist = WEB_DIST, proxyHosts = new Set() } = {}) {
+// runMode is the mode the lab runs in. The served app never passes it, so it is always 'mock' (Real is not reachable in this build);
+// it exists so the tests can show the gateway route is gated by the mode and not just unreachable.
+export function createApp({ health = createHealth(), workspaces = createWorkspaces(), webDist = WEB_DIST, proxyHosts = new Set(), runMode = 'mock' } = {}) {
   const app = express();
   app.disable('x-powered-by');
   app.use(makeHostCheck(proxyHosts));
@@ -90,7 +92,9 @@ export function createApp({ health = createHealth(), workspaces = createWorkspac
   });
 
   // One real gateway check: tools/list through the door, then the gateway's refusal for a tool nothing grants.
+  // Gated by mode: in Mock it answers 409 before any settings read, door, netguard permit or network access.
   app.post('/api/gateway-check', async (req, res) => {
+    if (runMode !== 'real') return res.status(409).json({ error: 'mock_mode', message: 'The gateway check is not available in Mock: this lab serves Mock only, so nothing is sent to a gateway.' });
     const door = realDoorFrom();
     if (!door) return res.status(409).json({ error: 'real_not_available', message: 'Real is not configured (the MEL_* settings are missing).' });
     if (req.body && Object.keys(req.body).some((k) => !['app', 'caller'].includes(k))) return res.status(400).json({ error: 'bad_request', detail: 'the only accepted body fields are { "app", "caller" }' });

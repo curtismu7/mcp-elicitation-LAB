@@ -111,23 +111,14 @@ Runs the server (vitest), the web UI (vitest) and the repo checks (`node --test 
 
 ---
 
-## Real mode: through the PingOne Privilege gateway
+## Real mode: not reachable in this build
 
-Real mode here is one live call through the PingOne Privilege gateway (the origin in
-`MEL_GW_URL`) with an agent access key from the shared settings
-file (`~/Development/.env`, or the file `STANDALONE_ENV` names).
+This lab serves **Mock only**. `GET /api/info` always reports `realAvailable: false`, so the page never
+shows the Privilege gateway card, and `MEL_LAB_MODE=live` refuses to start.
 
-**Privilege objects this lab uses:**
-
-| Object | Value |
-|---|---|
-| Gateway | the origin in `MEL_GW_URL` (a PingOne Privilege gateway you can reach) |
-| Agentic App | `aggregate-limited` — client path `/aggregate-limited/mcp` |
-| Caller | agent access key `MEL_GW_KEY_LAB_AGENT` (write-only, never shown) |
-| Backend | `aggregate` = the gateway's MCP aggregate over `opensearch` (9 tools) + `banking-mcp` (33 tools); `aggregate-limited` = the same members with a tool filter |
-
-**What runs in Real:** the **Privilege gateway check** (`POST /api/gateway-check`, card on the
-page) — one live `tools/list` through the Agentic App with the key, then one `tools/call` probe of a
-tool no policy grants, so you see the gateway's own refusal shape. The gateway's words come
-back unaltered (keys scrubbed). Settings keys: `MEL_GW_URL`, `MEL_GW_APPS`,
-`MEL_GW_KEY_<NAME>` (optional `MEL_GW_VERSION`).
+The server still carries the shared gateway hop (`server/src/gatewayReal.js`, the `MEL_GW_*` settings
+keys) from the family's Real-mode wiring. It is **not wired up**: `POST /api/gateway-check` is gated by
+the mode and always answers `409 {"error":"mock_mode"}` in the served app, before any settings read,
+netguard permit or network access. Setting `MEL_GW_URL` and an agent key does not change that. The tests
+cover the gate with the real netguard (zero attempts in Mock) and, through a test-only `runMode` option
+of `createApp`, the route working against a loopback stub gateway.
