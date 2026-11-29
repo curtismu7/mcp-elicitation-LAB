@@ -299,16 +299,20 @@ describe("Run buttons keep focus: aria-disabled, not disabled", () => {
 
 describe("Presenter mode", () => {
   const press = (key, init = {}, target = document.body) => fireEvent.keyDown(target, { key, ...init });
+  // While the modal is open it owns the keyboard (every key but Escape and Tab is stopped), so presenter keys are tested after "Got it".
+  const dismissModal = () => fireEvent.click(screen.getByTestId("mode-modal-ok"));
   it("P toggles it and Esc leaves it; the modal is not part of presenter mode and the Mock | Live toggle stays; the talk track note matches the scenario's group", async () => {
     mockApi();
     render(<App />);
     await ready();
     await waitFor(() => expect(screen.getByText("Form note", { selector: "h3" })).toBeInTheDocument());
     expect(screen.queryByTestId("presenter-say")).not.toBeInTheDocument();
+    expect(screen.getByTestId("mode-modal")).toHaveTextContent(MOCK_LINE);
+    dismissModal();
     press("p");
     const say = await screen.findByTestId("presenter-say");
     expect(say).toHaveTextContent("Say this about forms."); expect(say).not.toHaveTextContent("broken rules");
-    expect(screen.getByTestId("mode-modal")).toHaveTextContent(MOCK_LINE);
+    expect(screen.queryByTestId("mode-modal")).toBeNull(); // presenter mode does not bring the dismissed modal back
     expect(screen.getByTestId("mode-select")).toBeInTheDocument();
     expect(screen.getByRole("main")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Scenario"), { target: { value: "bad-idn-http" } });
@@ -325,6 +329,7 @@ describe("Presenter mode", () => {
     mockApi();
     render(<App />);
     await ready();
+    dismissModal();
     press("p", { ctrlKey: true }); press("p", { metaKey: true }); press("p", { altKey: true });
     expect(screen.getByTestId("presenter")).toHaveAttribute("aria-pressed", "false");
     press("p", {}, screen.getByLabelText("Scenario"));
