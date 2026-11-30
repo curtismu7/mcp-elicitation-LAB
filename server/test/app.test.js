@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import http from 'node:http';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { createApp, DEMO } from '../src/app.js';
 import { createHealth } from '../src/health.js';
@@ -47,7 +48,7 @@ describe('health and info', () => {
     expect(mock.body).toEqual({ mode: 'mock', source: 'mock', realAvailable: false, realReason: LIVE_REFUSAL });
     const real = await request(app).post('/api/mode').send({ source: 'real' });
     expect(real.status).toBe(409);
-    expect(real.body.error).toBe('real_not_available');
+    expect(real.body.error).toBe('mock_mode');
     expect(real.body.message).toBe(LIVE_REFUSAL);
     expect(real.body.source).toBe('mock');
     expect((await request(app).get('/api/info')).body.source).toBe('mock', 'a refused switch leaves the mode unchanged');
@@ -137,6 +138,92 @@ describe('safety (rules: loopback, host check, same-origin, zero outbound)', () 
     for (const id of ['url-create', 'url-required', 'bad-leaky-url', 'bad-idn-http', 'phish-vulnerable']) expect((await a.post('/api/runs').send({ scenarioId: id, autopilot: true })).status).toBe(201);
     expect(g.attempts).toEqual([]);
     g.restore();
+  });
+  describe('POST /api/gateway-check is gated by the mode', () => {
+    // A loopback stand-in for the gateway door: counts every request, answers the MCP handshake, tools/list and a policy refusal.
+    const stub = async () => {
+      const hits = [];
+      const srv = http.createServer((req, res) => {
+        let body = ''; req.on('data', (c) => { body += c; });
+        req.on('end', () => {
+          const m = body ? JSON.parse(body) : {};
+          hits.push(m.method ?? req.method);
+          if (m.id === undefined) { res.writeHead(202).end(); return; }
+          const out = { jsonrpc: '2.0', id: m.id };
+          if (m.method === 'initialize') out.result = { protocolVersion: '2025-06-18', serverInfo: { name: 'stub-door' }, capabilities: {} };
+          else if (m.method === 'tools/list') out.result = { tools: [{ name: 'echo', description: 'stub' }] };
+          else out.error = { code: -32000, message: 'refused by policy' };
+          res.writeHead(200, { 'Content-Type': 'application/json', 'Mcp-Session-Id': 's1' }).end(JSON.stringify(out));
+        });
+      });
+      await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+      return { hits, url: `http://127.0.0.1:${srv.address().port}`, close: () => new Promise((r) => srv.close(r)) };
+    };
+    const withGatewayEnv = async (url, fn) => {
+      const keys = { STANDALONE_ENV: '/nonexistent/lab-env', MEL_GW_URL: url, MEL_GW_APPS: 'lab-door', MEL_GW_KEY_LAB_AGENT: 'test-key-not-a-secret' };
+      const saved = Object.fromEntries(Object.keys(keys).map((k) => [k, process.env[k]]));
+      Object.assign(process.env, keys);
+      try { return await fn(); } finally { for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } }
+    };
+    it('Mock (the served app): 409 mock_mode, zero outbound attempts under the real netguard, the gateway never reached', async () => {
+      const gw = await stub();
+      const g = installNetguard();
+      try {
+        await withGatewayEnv(gw.url, async () => {
+          const res = await request(make()).post('/api/gateway-check').send({});
+          expect(res.status).toBe(409);
+          expect(res.body.error).toBe('mock_mode');
+          expect(g.attempts).toEqual([]);
+          expect(gw.hits).toEqual([]);
+        });
+      } finally { g.restore(); await gw.close(); }
+    });
+    it('POST /api/mode {source:"real"} in Mock (the served app) is 409 mock_mode even with MEL_GW_* configured: no settings read, no netguard attempt, the gateway never reached', async () => {
+      const gw = await stub();
+      const g = installNetguard();
+      const read = vi.spyOn(fs, 'readFileSync');
+      try {
+        await withGatewayEnv(gw.url, async () => {
+          const app = make();
+          const res = await request(app).post('/api/mode').send({ source: 'real' });
+          expect(res.status).toBe(409);
+          expect(res.body.error).toBe('mock_mode');
+          expect(res.body.source).toBe('mock');
+          expect(res.body).not.toHaveProperty('doors');
+          expect(res.body).not.toHaveProperty('gateway');
+          expect(read.mock.calls.filter(([f]) => String(f).includes('lab-env'))).toEqual([]);
+          expect(g.attempts).toEqual([]);
+          expect(gw.hits).toEqual([]);
+          expect((await request(app).get('/api/info')).body.source).toBe('mock');
+        });
+      } finally { read.mockRestore(); g.restore(); await gw.close(); }
+    });
+    it('POST /api/mode {source:"real"} through the runMode seam still answers 200 with the door (the seam is how Real is tested)', async () => {
+      const gw = await stub();
+      try {
+        await withGatewayEnv(gw.url, async () => {
+          const res = await request(createApp({ health: health(), webDist: '/nonexistent', runMode: 'real' })).post('/api/mode').send({ source: 'real' });
+          expect(res.status).toBe(200);
+          expect(res.body.source).toBe('real');
+          expect(res.body.doors).toEqual(['lab-door']);
+        });
+      } finally { await gw.close(); }
+    });
+    it('Real (only reachable through the runMode seam): the route still works against the stub door', async () => {
+      const gw = await stub();
+      const g = installNetguard();
+      try {
+        await withGatewayEnv(gw.url, async () => {
+          const res = await request(createApp({ health: health(), webDist: '/nonexistent', runMode: 'real' })).post('/api/gateway-check').send({});
+          expect(res.status).toBe(200);
+          expect(res.body.listing.ok).toBe(true);
+          expect(res.body.listing.tools[0].name).toBe('echo');
+          expect(res.body.refusal.ok).toBe(false);
+          expect(gw.hits).toContain('tools/list');
+          expect(g.attempts).toEqual([]);
+        });
+      } finally { g.restore(); await gw.close(); }
+    });
   });
   it('the self-test covers seven routes out, including a UDP connect', async () => {
     const r = await netguardSelfTest();

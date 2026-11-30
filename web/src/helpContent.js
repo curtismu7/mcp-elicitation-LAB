@@ -22,7 +22,7 @@ export const HELP_SECTIONS = [
   },
   {
     heading: "Mode honesty",
-    body: "The banner says MOCK on every screen. There is no real MCP server or client to connect to, so Live is not available: the header's Live button answers with a message and the lab stays on Mock, and setting MELAB_LIVE-style env makes the server refuse to start. The phishing scenarios model the attack the spec describes with a mock identity check; they exploit nothing."
+    body: "The MOCK modal that opens with the page, and the MOCK badge in the header, say the lab runs on Mock. There is no real MCP server or client to connect to, so Live is not available: the header's Live button answers with a message and the lab stays on Mock, and setting MELAB_LIVE-style env makes the server refuse to start. The phishing scenarios model the attack the spec describes with a mock identity check; they exploit nothing."
   },
   {
     heading: "What this lab is not",

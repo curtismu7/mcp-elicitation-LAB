@@ -67,7 +67,7 @@ The server refuses a PORT outside 6800-6849 or on that reserved list.
 
 ## Mock and live modes
 
-The header has a **Mock | Live** toggle on the page, with the current mode as a MOCK badge beside the app name and the same mode named in the banner, which also shows in presenter mode. Mock is on. Clicking Live shows why it is not available and changes nothing: no request is made and the banner still says MOCK. The server answers `GET /api/info` with `mode: "mock"` and the reason Live is refused.
+The header has a **Mock | Live** toggle on the page, with the current mode as a MOCK badge beside the app name and the same mode named in a MOCK modal that opens with the page ("Got it" closes it for the browser session). Mock is on. Clicking Live shows why it is not available and changes nothing: no request is made and the mode stays MOCK. The server answers `GET /api/info` with `mode: "mock"` and the reason Live is refused.
 
 ## Health, doctor and reset
 
@@ -111,23 +111,14 @@ Runs the server (vitest), the web UI (vitest) and the repo checks (`node --test 
 
 ---
 
-## Real mode: through the PingOne Privilege gateway
+## Real mode: not reachable in this build
 
-Real mode here is one live call through the PingOne Privilege gateway (the origin in
-`MEL_GW_URL`) with an agent access key from the shared settings
-file (`~/Development/.env`, or the file `STANDALONE_ENV` names).
+This lab serves **Mock only**. `GET /api/info` always reports `realAvailable: false`, so the page never
+shows the Privilege gateway card, and `MEL_LAB_MODE=live` refuses to start.
 
-**Privilege objects this lab uses:**
-
-| Object | Value |
-|---|---|
-| Gateway | the origin in `MEL_GW_URL` (a PingOne Privilege gateway you can reach) |
-| Agentic App | `aggregate-limited` — client path `/aggregate-limited/mcp` |
-| Caller | agent access key `MEL_GW_KEY_LAB_AGENT` (write-only, never shown) |
-| Backend | `aggregate` = the gateway's MCP aggregate over `opensearch` (9 tools) + `banking-mcp` (33 tools); `aggregate-limited` = the same members with a tool filter |
-
-**What runs in Real:** the **Privilege gateway check** (`POST /api/gateway-check`, card on the
-page) — one live `tools/list` through the Agentic App with the key, then one `tools/call` probe of a
-tool no policy grants, so you see the gateway's own refusal shape. The gateway's words come
-back unaltered (keys scrubbed). Settings keys: `MEL_GW_URL`, `MEL_GW_APPS`,
-`MEL_GW_KEY_<NAME>` (optional `MEL_GW_VERSION`).
+The server still carries the shared gateway hop (`server/src/gatewayReal.js`, the `MEL_GW_*` settings
+keys) from the family's Real-mode wiring. It is **not wired up**: `POST /api/gateway-check` is gated by
+the mode and always answers `409 {"error":"mock_mode"}` in the served app, before any settings read,
+netguard permit or network access. Setting `MEL_GW_URL` and an agent key does not change that. The tests
+cover the gate with the real netguard (zero attempts in Mock) and, through a test-only `runMode` option
+of `createApp`, the route working against a loopback stub gateway.

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, fireEvent, waitFor, cleanup, within } from "@testing-library/react";
-import App, { BANNER } from "./App.jsx";
+import App, { MOCK_LINE } from "./App.jsx";
 import { buildGraph, linkOf } from "./FlowDiagram.jsx";
 import { forgetWorkspace, workspaceId } from "./workspace.js";
 import { setJsonView } from "./components/JsonPane.jsx";
@@ -75,15 +75,22 @@ const ready = () => waitFor(() => { expect(screen.getByLabelText("Scenario")).to
 const runButton = () => within(screen.getByRole("region", { name: "Run controls" })).getByRole("button", { name: /^(Run|Running)/ });
 
 describe("App", () => {
-  it("shows the banner naming the mode, the grouped scenarios, the talk track and the spec basis", async () => {
+  it("opens on a MOCK modal naming the mode, then shows the grouped scenarios, the talk track and the spec basis; the old banner is gone", async () => {
     mockApi();
     render(<App />);
     await ready();
-    expect(screen.getByTestId("banner")).toHaveTextContent(/MOCK mode, simulated/);
-    expect(screen.getByTestId("banner")).toHaveTextContent(/ever opened or fetched/);
+    expect(screen.getByTestId("mode-modal")).toHaveAttribute("data-mode", "mock");
+    expect(screen.getByTestId("mode-modal")).toHaveTextContent("MOCK");
+    expect(screen.getByTestId("mode-modal")).toHaveTextContent(/MOCK mode, simulated/);
+    expect(screen.getByTestId("mode-modal")).toHaveTextContent(/ever opened or fetched/);
+    expect(screen.getByTestId("mode-modal")).toHaveTextContent(/UNVERIFIED/);
+    expect(screen.queryByTestId("banner")).toBeNull();
+    expect(document.querySelector("main > .banner")).toBeNull();
+    fireEvent.click(screen.getByTestId("mode-modal-ok"));
+    expect(screen.queryByTestId("mode-modal")).toBeNull();
     expect(await screen.findByRole("group", { name: "Server breaks a rule" })).toBeInTheDocument();
     await waitFor(() => expect(screen.getByText(/Spec basis/)).toBeInTheDocument());
-    expect(screen.getAllByText(/UNVERIFIED/).length).toBeGreaterThanOrEqual(2); // the banner and the spec basis
+    expect(screen.getAllByText(/UNVERIFIED/).length).toBeGreaterThanOrEqual(1); // the spec basis (the modal line says it too until it is dismissed)
     await waitFor(() => expect(within(screen.getByTestId("talk-track")).getAllByRole("heading", { level: 3 })).toHaveLength(3));
     expect(screen.getByRole("main")).toBeInTheDocument();
   });
@@ -111,7 +118,18 @@ describe("App", () => {
     fireEvent.change(select, { target: { value: "real" } });
     await waitFor(() => expect(screen.getByTestId("live-refusal")).toHaveTextContent(REASON));
     expect(select).toHaveValue("mock"); // still mock
-    expect(screen.getByTestId("banner")).toHaveTextContent(/MOCK mode/);
+    expect(screen.getByTestId("mode-modal")).toHaveAttribute("data-mode", "mock"); // a refused Live never turns the modal to REAL
+    expect(screen.queryByText("REAL")).toBeNull();
+  });
+  it("a same-session reload does not show the modal again", async () => {
+    mockApi();
+    const first = render(<App />);
+    await ready();
+    fireEvent.click(screen.getByTestId("mode-modal-ok"));
+    first.unmount();
+    render(<App />);
+    await ready();
+    expect(screen.queryByTestId("mode-modal")).toBeNull();
   });
 
   it("choosing Real in the Mode dropdown POSTs /api/mode with {source:'real'}, and the 409 reason is shown", async () => {
@@ -281,23 +299,27 @@ describe("Run buttons keep focus: aria-disabled, not disabled", () => {
 
 describe("Presenter mode", () => {
   const press = (key, init = {}, target = document.body) => fireEvent.keyDown(target, { key, ...init });
-  it("P toggles it and Esc leaves it; the banner and the Mock | Live toggle stay; the talk track note matches the scenario's group", async () => {
+  // While the modal is open it owns the keyboard (every key but Escape and Tab is stopped), so presenter keys are tested after "Got it".
+  const dismissModal = () => fireEvent.click(screen.getByTestId("mode-modal-ok"));
+  it("P toggles it and Esc leaves it; the modal is not part of presenter mode and the Mock | Live toggle stays; the talk track note matches the scenario's group", async () => {
     mockApi();
     render(<App />);
     await ready();
     await waitFor(() => expect(screen.getByText("Form note", { selector: "h3" })).toBeInTheDocument());
     expect(screen.queryByTestId("presenter-say")).not.toBeInTheDocument();
+    expect(screen.getByTestId("mode-modal")).toHaveTextContent(MOCK_LINE);
+    dismissModal();
     press("p");
     const say = await screen.findByTestId("presenter-say");
     expect(say).toHaveTextContent("Say this about forms."); expect(say).not.toHaveTextContent("broken rules");
-    expect(screen.getByTestId("banner")).toHaveTextContent(BANNER);
+    expect(screen.queryByTestId("mode-modal")).toBeNull(); // presenter mode does not bring the dismissed modal back
     expect(screen.getByTestId("mode-select")).toBeInTheDocument();
     expect(screen.getByRole("main")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Scenario"), { target: { value: "bad-idn-http" } });
     expect(screen.getByTestId("presenter-say")).toHaveTextContent("Say this about broken rules.");
     press("Escape");
     expect(screen.queryByTestId("presenter-say")).not.toBeInTheDocument();
-    expect(screen.getByTestId("banner")).toBeInTheDocument();
+    expect(screen.queryByTestId("banner")).toBeNull();
     press("P");
     expect(screen.getByTestId("presenter")).toHaveAttribute("aria-pressed", "true");
     press("Escape");
@@ -307,6 +329,7 @@ describe("Presenter mode", () => {
     mockApi();
     render(<App />);
     await ready();
+    dismissModal();
     press("p", { ctrlKey: true }); press("p", { metaKey: true }); press("p", { altKey: true });
     expect(screen.getByTestId("presenter")).toHaveAttribute("aria-pressed", "false");
     press("p", {}, screen.getByLabelText("Scenario"));
