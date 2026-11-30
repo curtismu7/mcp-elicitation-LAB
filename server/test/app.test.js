@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { createApp, DEMO } from '../src/app.js';
 import { createHealth } from '../src/health.js';
@@ -48,7 +48,7 @@ describe('health and info', () => {
     expect(mock.body).toEqual({ mode: 'mock', source: 'mock', realAvailable: false, realReason: LIVE_REFUSAL });
     const real = await request(app).post('/api/mode').send({ source: 'real' });
     expect(real.status).toBe(409);
-    expect(real.body.error).toBe('real_not_available');
+    expect(real.body.error).toBe('mock_mode');
     expect(real.body.message).toBe(LIVE_REFUSAL);
     expect(real.body.source).toBe('mock');
     expect((await request(app).get('/api/info')).body.source).toBe('mock', 'a refused switch leaves the mode unchanged');
@@ -177,6 +177,37 @@ describe('safety (rules: loopback, host check, same-origin, zero outbound)', () 
           expect(gw.hits).toEqual([]);
         });
       } finally { g.restore(); await gw.close(); }
+    });
+    it('POST /api/mode {source:"real"} in Mock (the served app) is 409 mock_mode even with MEL_GW_* configured: no settings read, no netguard attempt, the gateway never reached', async () => {
+      const gw = await stub();
+      const g = installNetguard();
+      const read = vi.spyOn(fs, 'readFileSync');
+      try {
+        await withGatewayEnv(gw.url, async () => {
+          const app = make();
+          const res = await request(app).post('/api/mode').send({ source: 'real' });
+          expect(res.status).toBe(409);
+          expect(res.body.error).toBe('mock_mode');
+          expect(res.body.source).toBe('mock');
+          expect(res.body).not.toHaveProperty('doors');
+          expect(res.body).not.toHaveProperty('gateway');
+          expect(read.mock.calls.filter(([f]) => String(f).includes('lab-env'))).toEqual([]);
+          expect(g.attempts).toEqual([]);
+          expect(gw.hits).toEqual([]);
+          expect((await request(app).get('/api/info')).body.source).toBe('mock');
+        });
+      } finally { read.mockRestore(); g.restore(); await gw.close(); }
+    });
+    it('POST /api/mode {source:"real"} through the runMode seam still answers 200 with the door (the seam is how Real is tested)', async () => {
+      const gw = await stub();
+      try {
+        await withGatewayEnv(gw.url, async () => {
+          const res = await request(createApp({ health: health(), webDist: '/nonexistent', runMode: 'real' })).post('/api/mode').send({ source: 'real' });
+          expect(res.status).toBe(200);
+          expect(res.body.source).toBe('real');
+          expect(res.body.doors).toEqual(['lab-door']);
+        });
+      } finally { await gw.close(); }
     });
     it('Real (only reachable through the runMode seam): the route still works against the stub door', async () => {
       const gw = await stub();

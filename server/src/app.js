@@ -60,6 +60,8 @@ export function createApp({ health = createHealth(), workspaces = createWorkspac
     if (typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some((k) => k !== 'source')) return res.status(400).json({ error: 'bad_request', message: 'the only accepted body field is { "source": "mock" | "real" }' });
     if (body.source !== 'mock' && body.source !== 'real') return res.status(400).json({ error: 'bad_source', message: 'source must be "mock" or "real"' });
     if (body.source === 'real') {
+      // Gated by the run mode before anything is read: the served app is Mock, so MEL_GW_* in the environment never makes Real "available".
+      if (runMode !== 'real') return res.status(409).json({ error: 'mock_mode', message: LIVE_REFUSAL, source: 'mock' });
       const door = realDoorFrom();
       if (!door) return res.status(409).json({ error: 'real_not_available', message: LIVE_REFUSAL, source: 'mock' });
       return res.json({ source: 'real', realAvailable: true, doors: door.apps, gateway: door.origin });
