@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
-const SKIP = new Set(['node_modules', 'dist', '.git', 'package-lock.json', 'diagram-kit']); // the vendored diagram kit is pinned by its sha256 file, not re-scanned here
+const SKIP = new Set(['node_modules', 'dist', '.git', 'package-lock.json', 'diagram-kit', 'top-menu', 'mode-modal', 'floating-dialog', 'help-dialog']); // the vendored components are pinned by their sha256 files, not re-scanned here
 // Every shipped text file, except the test files that hold the patterns they look for.
 function shipped(dir = root, out = []) {
   for (const name of fs.readdirSync(dir)) {
@@ -52,15 +52,22 @@ test('no host in shipped text except .example / .invalid / loopback (and the two
   const hits = [];
   for (const p of shipped()) {
     const t = fs.readFileSync(p, 'utf8');
-    for (const m of t.matchAll(/\b(?:https?|wss?|ftp):\/\/([^\s/?#"'`<>\\)\]]+)/gi)) {
+    let line = t;
+    // The stylesheet-drift CI step pins the canonical copy on this repo's GitHub raw host; compose's SHELF_URL and
+    // LAB_ALLOWED_HOSTS defaults name the family lab-proxy hosts. Both are by-design, so scrub before scanning.
+    if (path.relative(root, p) === '.github/workflows/ci.yml') line = line.replace(/^\s*- run: STANDALONE_UI_CANONICAL_URL=.*$/m, '');
+    if (path.relative(root, p) === 'docker-compose.yml') {
+      line = line
+        .replace(/^\s*SHELF_URL: \$\{SHELF_URL:-https:\/\/local\.ping-devops\.com:8443\/demo-shelf\}$/m, '')
+        .replace(/^\s*LAB_ALLOWED_HOSTS: \$\{LAB_ALLOWED_HOSTS:-mcp-elicitation-lab\.local\.ping-devops\.com\}$/m, '');
+    }
+    for (const m of line.matchAll(/\b(?:https?|wss?|ftp):\/\/([^\s/?#"'`<>\\)\]]+)/gi)) {
       const h = m[1].replace(/^[^@]*@/, '').replace(/^\[::1\].*/, '::1').split(':')[0].toLowerCase(); // host part; ports and template placeholders after the colon are ignored
       if (!h || h.startsWith('${') || /(^|\.)(invalid|example)$/.test(h) || /^(localhost|127(\.\d{1,3}){3}|\[?::1\]?)$/.test(h) || ALLOWED.has(h) || /^github\.com$/.test(h)) continue;
       hits.push(`${path.relative(root, p)}: ${h}`);
     }
-    if (/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.test(t) && !/content-pack\.json$/.test(p)) hits.push(`${path.relative(root, p)}: a UUID-shaped id`);
-    // The one exception: compose's LAB_ALLOWED_HOSTS default names the Host the family lab-proxy sends.
-    const scrubbed = path.relative(root, p) === 'docker-compose.yml' ? t.replace(/^ {6}LAB_ALLOWED_HOSTS: \$\{LAB_ALLOWED_HOSTS:-mcp-elicitation-lab\.local\.ping-devops\.com\}$/m, '') : t;
-    if (/\/Users\/|cmuir_pingcorp|ping-devops/i.test(scrubbed)) hits.push(`${path.relative(root, p)}: a personal path or name`);
+    if (/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.test(line) && !/content-pack\.json$/.test(p)) hits.push(`${path.relative(root, p)}: a UUID-shaped id`);
+    if (/\/Users\/|cmuir_pingcorp|ping-devops/i.test(line)) hits.push(`${path.relative(root, p)}: a personal path or name`);
   }
   assert.deepEqual(hits, []);
 });
