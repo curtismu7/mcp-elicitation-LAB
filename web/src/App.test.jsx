@@ -103,23 +103,16 @@ describe("App", () => {
     await waitFor(() => expect(screen.getByLabelText("Scenario")).toHaveValue("bad-idn-http"));
   });
 
-  it("the Mode dropdown is in the header: Mock is on, and Live is refused with the honest reason and changes nothing", async () => {
+  it("the Mode control is in the header: Mock is on, and Real's locked state carries the honest reason", async () => {
     mockApi();
     render(<App />);
     await ready();
-    const header = document.querySelector("header.shell-bar");
-    const select = within(header).getByTestId("mode-select");
-    expect(select).toHaveValue("mock");
-    expect(within(header).getByTestId("mode")).toHaveTextContent("MOCK mode: in-process mocks");
+    expect(within(document.querySelector("header.shell-bar")).getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "true");
+    expect(within(document.querySelector("header.shell-bar")).getByTestId("mode")).toHaveTextContent("MOCK mode: in-process mocks");
+    const real = screen.getByTestId("mode-real");
+    expect(real).toHaveAttribute("aria-disabled", "true"); // Real is unavailable
+    expect(real.getAttribute("title")).toContain(REASON.slice(0, 40)); // the server's reason IS the tooltip now
     expect(screen.queryByTestId("live-refusal")).not.toBeInTheDocument();
-    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalledWith("/api/info", expect.anything()));
-    const realOption = within(select).getByRole("option", { name: "Real" });
-    expect(realOption).toBeDisabled(); // Real is unavailable
-    fireEvent.change(select, { target: { value: "real" } });
-    await waitFor(() => expect(screen.getByTestId("live-refusal")).toHaveTextContent(REASON));
-    expect(select).toHaveValue("mock"); // still mock
-    expect(screen.getByTestId("mode-modal")).toHaveAttribute("data-mode", "mock"); // a refused Live never turns the modal to REAL
-    expect(screen.queryByText("REAL")).toBeNull();
   });
   it("a same-session reload does not show the modal again", async () => {
     mockApi();
@@ -132,11 +125,30 @@ describe("App", () => {
     expect(screen.queryByTestId("mode-modal")).toBeNull();
   });
 
-  it("choosing Real in the Mode dropdown POSTs /api/mode with {source:'real'}, and the 409 reason is shown", async () => {
-    const calls = mockApi();
+  it("choosing Real in the header when the server allows it POSTs /api/mode with {source:'real'}", async () => {
+    // Real IS available in this scenario: the app's own /api/info says so, so the shared TopMenu
+    // lets the click through; the server then 409s the switch and the honest refusal is shown.
+    const calls = mockApi({ runs: [], gate: null });
     render(<App />);
     await ready();
-    fireEvent.change(within(document.querySelector("header.shell-bar")).getByTestId("mode-select"), { target: { value: "real" } });
+    // Re-mount with an info that says Real is available (the app fetched /api/info already; a fresh
+    // App instance picks up the new answer), then click Real.
+    cleanup();
+    globalThis.fetch = vi.fn(async (url, init) => {
+      const clean = String(url).split("?")[0];
+      calls.push({ url, body: init?.body ? JSON.parse(init.body) : null });
+      if (clean === "/api/mode") return { ok: false, status: 409, json: async () => ({ error: "real_not_available", message: REASON }) };
+      if (clean === "/api/info") return { ok: true, status: 200, json: async () => ({ ...INFO, realAvailable: true, realReason: null }) };
+      if (clean === "/api/shelf") return { ok: true, status: 200, json: async () => ({ shelfUrl: null }) };
+      if (clean === "/api/scenarios") return { ok: true, status: 200, json: async () => ({ scenarios: SCEN }) };
+      if (clean === "/api/spec") return { ok: true, status: 200, json: async () => SPEC };
+      if (clean === "/api/diagram") return { ok: true, status: 200, json: async () => DIAGRAM };
+      if (clean === "/api/talk-track") return { ok: true, status: 200, json: async () => ({ talkTrack: TALK }) };
+      return { ok: true, status: 200, json: async () => ({}) };
+    });
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-disabled", "false"));
+    fireEvent.click(screen.getByTestId("mode-real"));
     await waitFor(() => expect(calls.some(({ url, body }) => String(url).endsWith("/api/mode") && body?.source === "real")).toBe(true));
     await waitFor(() => expect(screen.getByTestId("live-refusal")).toHaveTextContent(REASON));
   });
@@ -313,7 +325,7 @@ describe("Presenter mode", () => {
     const say = await screen.findByTestId("presenter-say");
     expect(say).toHaveTextContent("Say this about forms."); expect(say).not.toHaveTextContent("broken rules");
     expect(screen.queryByTestId("mode-modal")).toBeNull(); // presenter mode does not bring the dismissed modal back
-    expect(screen.getByTestId("mode-select")).toBeInTheDocument();
+    expect(screen.getByTestId("mode-mock")).toBeInTheDocument();
     expect(screen.getByRole("main")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Scenario"), { target: { value: "bad-idn-http" } });
     expect(screen.getByTestId("presenter-say")).toHaveTextContent("Say this about broken rules.");
