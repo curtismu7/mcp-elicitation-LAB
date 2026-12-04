@@ -8,7 +8,7 @@ Catalog: D37
 
 Catalog D37 ("MCP elicitation lab") is an existing row of the demo catalog, not a placeholder. The catalog lists its kind as Demo; this README declares Tester because the app probes and scores a server's behaviour against the spec rather than telling a customer story.
 
-**Spec basis.** MCP revision **2025-11-25**, plus the current draft as a labelled difference. Both elicitation pages were read in full on 2026-10-22. `basic/security_best_practices`, `basic/authorization` and `basic/patterns/mrtr` were NOT read, so anything about them is UNVERIFIED. Real clients (do they implement URL mode?) were not probed. See `docs/safety.md`.
+**Spec basis.** MCP revision **2025-11-25**, plus the current draft as a labelled difference. Both elicitation pages were read in full on 2026-10-22. `basic/security_best_practices`, `basic/authorization` and `basic/patterns/mrtr` were NOT read, so anything about them is UNVERIFIED. Real clients (do they implement URL mode?) were not probed against this lab. One client is now answered from documentation, not probing: the official Claude Code changelog (read 2026-12-04) shows Claude Code implements form-mode elicitation and added URL mode in 2.1.281 (2026-09-23) on 2026-07-28 protocol connections, and Anthropic's 2026-11-24 announcement marks elicitation generally available in Claude products. Other clients remain UNVERIFIED. See `docs/safety.md`.
 
 ## What is simulated
 
