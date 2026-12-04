@@ -31,5 +31,5 @@ Every finding cites a section of the MCP elicitation page, revision **2025-11-25
 | The MCP client and its dialogs | Simulated: a client written to follow the spec's MUST and SHOULD rules. "Secure browser view" and "opens the URL" are narration, not behaviour |
 | The wire format (JSON-RPC shapes, error codes, actions) | Taken from the spec page; the tests pin the shapes this lab sends |
 | Lab client behaviour the spec does not define | Labelled "lab behaviour" on screen: cancelling a form it cannot render, ending a malformed -32042 |
-| Real clients (Claude, ChatGPT, others) and whether they implement URL mode | UNVERIFIED: not probed |
+| Real clients (Claude, ChatGPT, others) and whether they implement URL mode | Claude Code: VERIFIED from its official changelog (read 2026-12-04; never probed against this lab): form-mode elicitation ships, and URL mode was added in 2.1.281 (2026-09-23) on 2026-07-28 protocol connections; elicitation is generally available in Claude products per Anthropic's 2026-11-24 announcement. Other clients: UNVERIFIED, not probed |
 | Phishing scenarios | A model of the attack the spec describes, with a mock identity check; not an exploit of anything |
