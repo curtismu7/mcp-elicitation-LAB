@@ -136,6 +136,32 @@ describe("App", () => {
     expect(screen.queryByTestId("live-refusal")).not.toBeInTheDocument();
   });
 
+  it("a mid-run switch to Real does not pop the mode modal over the running demo", async () => {
+    const calls = mockApi({ runs: [] });
+    render(<App />);
+    await ready();
+    fireEvent.click(screen.getByTestId("mode-modal-ok"));
+    const parked = { ...base, status: "awaiting_user", pending: FORM_PENDING, transcript: [T(1, "client→server", "request", { method: "initialize" })] };
+    globalThis.fetch = vi.fn(async (url, init) => {
+      const clean = String(url).split("?")[0];
+      calls.push({ url: clean, body: init?.body ? JSON.parse(init.body) : null });
+      if (clean === "/api/runs") return { ok: true, status: 201, json: async () => parked };
+      if (clean === "/api/info") return { ok: true, status: 200, json: async () => INFO };
+      if (clean === "/api/shelf") return { ok: true, status: 200, json: async () => ({ shelfUrl: null }) };
+      if (clean === "/api/scenarios") return { ok: true, status: 200, json: async () => ({ scenarios: SCEN }) };
+      if (clean === "/api/spec") return { ok: true, status: 200, json: async () => SPEC };
+      if (clean === "/api/diagram") return { ok: true, status: 200, json: async () => DIAGRAM };
+      if (clean === "/api/talk-track") return { ok: true, status: 200, json: async () => ({ talkTrack: TALK }) };
+      if (clean === "/api/mode") return { ok: true, status: 200, json: async () => ({ source: "real", realAvailable: true }) };
+      return { ok: true, status: 200, json: async () => ({}) };
+    });
+    fireEvent.click(runButton());
+    await waitFor(() => expect(screen.getByRole("dialog", { name: "Client dialog" })).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("mode-real"));
+    await waitFor(() => expect(calls.some(({ url, body }) => String(url).endsWith("/api/mode") && body?.source === "real")).toBe(true));
+    expect(screen.queryByTestId("mode-modal")).toBeNull();
+  });
+
   it("a form: shows the dialog with defaults, shows a blocked submit's error, then the outcome", async () => {
     const parked = { ...base, status: "awaiting_user", pending: FORM_PENDING, transcript: [T(1, "client→server", "request", { method: "initialize" })] };
     const blocked = { ...parked, pending: { ...FORM_PENDING, errors: { partySize: "At most 12" } }, transcript: [...parked.transcript, T(2, "client", "note", { note: "The client blocks sending." })] };
