@@ -243,12 +243,12 @@ describe("Reset and the diagram", () => {
     expect(calls.find((c) => c.url === "/api/reset").headers["x-workspace"]).toBe(workspaceId());
   });
 
-  it("the diagram comes from the server's diagram-studio data, by name", async () => {
+  it("the diagram comes from the server's diagram-studio data; with no name the server picks by mode", async () => {
     const calls = mockApi();
     render(<App />);
     await ready();
     await waitFor(() => expect(screen.getByTestId("node-person")).toBeInTheDocument());
-    expect(calls.find((c) => c.url.startsWith("/api/diagram")).url).toBe("/api/diagram?name=elicitation-actors");
+    expect(calls.find((c) => c.url.startsWith("/api/diagram")).url).toBe("/api/diagram"); // no name: the workspace's mode picks the actors document
     expect(["person", "client", "server", "browser"].map((id) => screen.getByTestId(`node-${id}`).dataset.color)).toEqual(["dark", "blue", "red", "grey"]);
   });
 

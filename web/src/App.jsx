@@ -75,7 +75,7 @@ export default function App() {
     postMode(v).then(() => {
       setMode(v); setLiveMsg(""); setRun(null); setShown(0); setError(""); clearTimeout(timer.current);
       getScenarios().then((s) => { setScenarios(s.scenarios); setScenarioId(s.scenarios[0]?.id ?? ""); }).catch(() => {});
-      getDiagram(DIAGRAM).then(setDiagram).catch(() => {});
+      getDiagram().then(setDiagram).catch(() => {});
     }, (e) => setLiveMsg(e.message || LIVE_FALLBACK));
   }, [mode]);
 
@@ -88,7 +88,7 @@ export default function App() {
     getScenarios().then((s) => { setScenarios(s.scenarios); const wanted = hashScenario(); setScenarioId(s.scenarios.some((x) => x.id === wanted) ? wanted : s.scenarios[0]?.id ?? ""); }).catch((e) => setError(e.message));
     getSpec().then(setSpec).catch(() => {});
     getInfo().then(setInfo).catch(() => {});
-    getDiagram(DIAGRAM).then(setDiagram).catch((e) => setError(e.message));
+    getDiagram().then(setDiagram).catch((e) => setError(e.message));
     getTalkTrack().then((t) => setTalk(t.talkTrack)).catch(() => {});
     return () => clearTimeout(timer.current);
   }, []);

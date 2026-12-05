@@ -10,7 +10,7 @@ const post = (url, body) => workspaceFetch(url, { method: "POST", body: JSON.str
 export const getScenarios = () => get("/api/scenarios");
 export const getSpec = () => get("/api/spec");
 export const getInfo = () => get("/api/info");
-export const getDiagram = (name) => get(`/api/diagram?name=${encodeURIComponent(name)}`);
+export const getDiagram = (name) => get(name === undefined ? "/api/diagram" : `/api/diagram?name=${encodeURIComponent(name)}`);
 export const getTalkTrack = () => get("/api/talk-track");
 export const startRun = (body) => post("/api/runs", body);
 export const respond = (id, action, content) => post(`/api/runs/${id}/respond`, { action, content });
