@@ -16,7 +16,7 @@ import { diagramByName } from '../src/diagramData.js';
 import { TALK_TRACK } from '../src/talkTrack.js';
 
 const health = (runChecks = async () => []) => createHealth({ runChecks, now: () => new Date('2026-10-22T12:00:00Z'), intervalMs: 3_600_000 });
-const make = (h = health()) => createApp({ health: h, webDist: '/nonexistent' });
+const make = (h = health(), opts = {}) => createApp({ health: h, webDist: '/nonexistent', ...(opts.env ? { env: opts.env } : {}) });
 afterEach(() => { /* health timers are unref'd */ });
 
 describe('health and info', () => {
@@ -36,22 +36,23 @@ describe('health and info', () => {
     const unknown = health(async () => { throw new Error('boom'); }); await unknown.ready;
     expect((await request(make(unknown)).get('/api/health')).body.state).toBe('unknown');
   });
-  it('info: always mock; Real is not available and carries the honest reason (rule 19 shape)', async () => {
+  it('info: rule 19 shape with the real wire available and the gateway check owner-gated', async () => {
     const i = (await request(make()).get('/api/info')).body;
-    expect(i).toEqual({ mode: 'mock', source: 'mock', realAvailable: false, realReason: LIVE_REFUSAL, modes: ['mock', 'live'], live: { available: false, reason: LIVE_REFUSAL }, simulated: true });
+    expect(i.realAvailable).toBe(true);
+    expect(i.modes).toEqual(['mock', 'real']);
+    expect(i.live).toEqual({ available: false, reason: LIVE_REFUSAL });
+    expect(i.simulated).toBe(true);
+    expect(i.gatewayCheck).toEqual({ available: false, reason: expect.stringMatching(/owner-gated/) });
     expect(LIVE_REFUSAL).toMatch(/not available/);
   });
-  it('mode: POST /api/mode takes exactly {source}, refuses real with 409 and the honest reason, and never changes the mode', async () => {
+  it('mode: POST /api/mode takes exactly {source}, switches the workspace mode, and bad bodies are 400', async () => {
     const app = make();
     const mock = (await request(app).post('/api/mode').send({ source: 'mock' }));
     expect(mock.status).toBe(200);
-    expect(mock.body).toEqual({ mode: 'mock', source: 'mock', realAvailable: false, realReason: LIVE_REFUSAL });
+    expect(mock.body).toEqual({ source: 'mock', realAvailable: true });
     const real = await request(app).post('/api/mode').send({ source: 'real' });
-    expect(real.status).toBe(409);
-    expect(real.body.error).toBe('mock_mode');
-    expect(real.body.message).toBe(LIVE_REFUSAL);
-    expect(real.body.source).toBe('mock');
-    expect((await request(app).get('/api/info')).body.source).toBe('mock', 'a refused switch leaves the mode unchanged');
+    expect(real.status).toBe(200);
+    expect(real.body).toEqual({ source: 'real', realAvailable: true });
     for (const body of [{ source: 'live' }, { source: 1 }, { source: null }, {}, { source: 'mock', extra: 1 }, { mode: 'mock' }, []]) {
       expect((await request(app).post('/api/mode').send(body)).status).toBe(400, JSON.stringify(body));
     }
@@ -76,6 +77,15 @@ describe('diagram and talk track are data served by name', () => {
     expect(JSON.stringify(nope.body)).not.toContain('sk-should');
     expect(diagramByName('__proto__')).toBeNull();
     expect(diagramByName('constructor')).toBeNull();
+  });
+  it('with no name, the diagram follows the workspace mode (mock actors vs real-wire actors)', async () => {
+    const app = make();
+    const mock = (await request(app).get('/api/diagram')).body;
+    expect(mock.id).toBe('elicitation-actors');
+    await request(app).post('/api/mode').send({ source: 'real' });
+    const real = (await request(app).get('/api/diagram')).body;
+    expect(real.id).toBe('elicitation-actors-real');
+    expect(real.groups.client.label).toMatch(/real SDK/);
   });
   it('serves the talk track from the same data the doc is generated from', async () => {
     expect((await request(make()).get('/api/talk-track')).body.talkTrack).toEqual(TALK_TRACK);
@@ -165,7 +175,7 @@ describe('safety (rules: loopback, host check, same-origin, zero outbound)', () 
       Object.assign(process.env, keys);
       try { return await fn(); } finally { for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } }
     };
-    it('Mock (the served app): 409 mock_mode, zero outbound attempts under the real netguard, the gateway never reached', async () => {
+    it('Mock (the served container: no MEL_GW_ENABLED): 409 mock_mode, zero outbound attempts under the real netguard, the gateway never reached', async () => {
       const gw = await stub();
       const g = installNetguard();
       try {
@@ -178,43 +188,23 @@ describe('safety (rules: loopback, host check, same-origin, zero outbound)', () 
         });
       } finally { g.restore(); await gw.close(); }
     });
-    it('POST /api/mode {source:"real"} in Mock (the served app) is 409 mock_mode even with MEL_GW_* configured: no settings read, no netguard attempt, the gateway never reached', async () => {
-      const gw = await stub();
-      const g = installNetguard();
-      const read = vi.spyOn(fs, 'readFileSync');
+    it('MEL_GW_ENABLED=1 but no door settings: 409 real_not_available; the flag alone opens nothing', async () => {
+      const saved = process.env.MEL_GW_ENABLED; process.env.MEL_GW_ENABLED = '1';
       try {
-        await withGatewayEnv(gw.url, async () => {
-          const app = make();
-          const res = await request(app).post('/api/mode').send({ source: 'real' });
-          expect(res.status).toBe(409);
-          expect(res.body.error).toBe('mock_mode');
-          expect(res.body.source).toBe('mock');
-          expect(res.body).not.toHaveProperty('doors');
-          expect(res.body).not.toHaveProperty('gateway');
-          expect(read.mock.calls.filter(([f]) => String(f).includes('lab-env'))).toEqual([]);
-          expect(g.attempts).toEqual([]);
-          expect(gw.hits).toEqual([]);
-          expect((await request(app).get('/api/info')).body.source).toBe('mock');
-        });
-      } finally { read.mockRestore(); g.restore(); await gw.close(); }
+        const res = await request(make(undefined, { env: { MEL_GW_ENABLED: '1', STANDALONE_ENV: '/nonexistent/lab-env' } })).post('/api/gateway-check').send({});
+        expect(res.status).toBe(409);
+        expect(res.body.error).toBe('real_not_available');
+      } finally { if (saved === undefined) delete process.env.MEL_GW_ENABLED; else process.env.MEL_GW_ENABLED = saved; }
     });
-    it('POST /api/mode {source:"real"} through the runMode seam still answers 200 with the door (the seam is how Real is tested)', async () => {
-      const gw = await stub();
-      try {
-        await withGatewayEnv(gw.url, async () => {
-          const res = await request(createApp({ health: health(), webDist: '/nonexistent', runMode: 'real' })).post('/api/mode').send({ source: 'real' });
-          expect(res.status).toBe(200);
-          expect(res.body.source).toBe('real');
-          expect(res.body.doors).toEqual(['lab-door']);
-        });
-      } finally { await gw.close(); }
-    });
-    it('Real (only reachable through the runMode seam): the route still works against the stub door', async () => {
+    it('MEL_GW_ENABLED=1 with door settings: /api/info reports the card available and the check performs the probe against the loopback stub door', async () => {
       const gw = await stub();
       const g = installNetguard();
       try {
         await withGatewayEnv(gw.url, async () => {
-          const res = await request(createApp({ health: health(), webDist: '/nonexistent', runMode: 'real' })).post('/api/gateway-check').send({});
+          const app = make(undefined, { env: { ...process.env, MEL_GW_ENABLED: '1' } });
+          const info = (await request(app).get('/api/info')).body;
+          expect(info.gatewayCheck).toEqual({ available: true, reason: null });
+          const res = await request(app).post('/api/gateway-check').send({});
           expect(res.status).toBe(200);
           expect(res.body.listing.ok).toBe(true);
           expect(res.body.listing.tools[0].name).toBe('echo');

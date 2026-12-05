@@ -33,7 +33,7 @@ const SCEN = [
 ];
 const SPEC = { protocol: "2025-11-25", read: "2026-10-22", pages: [{ id: "2025-11-25", url: "https://x.example/a", status: "read in full" }], notRead: ["basic/authorization"], draftDifferences: ["No -32042 in the draft."], findings: {} };
 const REASON = "Live mode is not available in this lab. Reason for the test.";
-const INFO = { mode: "mock", source: "mock", realAvailable: false, realReason: REASON, modes: ["mock", "live"], live: { available: false, reason: REASON }, simulated: true };
+const INFO = { mode: "mock", source: "mock", realAvailable: true, realReason: null, real: { kind: "in-process SDK wire", scenarios: [] }, modes: ["mock", "real"], live: { available: false, reason: REASON }, simulated: true, gatewayCheck: { available: false, reason: "owner-gated" } };
 const DIAGRAM = {
   schema: "diagram-studio/1", id: "elicitation-actors", title: "Who talks to whom",
   groups: { person: { label: "p", color: "dark" }, client: { label: "c", color: "blue" }, server: { label: "s", color: "red" }, browser: { label: "b", color: "grey" } },
@@ -58,10 +58,10 @@ function mockApi({ runs = [], gate = null } = {}) {
   globalThis.fetch = vi.fn(async (url, init) => {
     calls.push({ url, body: init?.body ? JSON.parse(init.body) : null, headers: init?.headers ?? {} });
     const clean = url.split("?")[0];
-    if (clean === "/api/mode") { // the server answers rule 19: {source:"real"} is a 409 with the honest reason
-      const refused = calls[calls.length - 1].body?.source === "real";
-      return { ok: !refused, status: refused ? 409 : 200, json: async () => (refused ? { error: "real_not_available", message: REASON, source: "mock" } : INFO) };
+    if (clean === "/api/mode") { // the server switches the workspace mode (mock | real both succeed)
+      return { ok: true, status: 200, json: async () => ({ source: calls[calls.length - 1].body?.source ?? "mock", realAvailable: true }) };
     }
+    if (clean === "/api/gateway-check") return { ok: false, status: 409, json: async () => ({ error: "mock_mode", message: "owner-gated" }) };
     const body = clean === "/api/shelf" ? { shelfUrl: null } : clean === "/api/scenarios" ? { scenarios: SCEN } : clean === "/api/spec" ? SPEC : clean === "/api/info" ? INFO : clean === "/api/diagram" ? DIAGRAM : clean === "/api/talk-track" ? { talkTrack: TALK } : clean === "/api/reset" ? { reset: true } : queue.shift();
     if (gate && (clean === "/api/runs" || clean.includes("/respond"))) await gate; // a run stays in flight until the test opens the gate
     return { ok: true, status: 200, json: async () => body };
@@ -103,16 +103,14 @@ describe("App", () => {
     await waitFor(() => expect(screen.getByLabelText("Scenario")).toHaveValue("bad-idn-http"));
   });
 
-  it("the Mode control is in the header: Mock is on, and Real's locked state carries the honest reason", async () => {
+  it("the Mode control is in the header: Mock is on, and Real is offered (the real wire is available)", async () => {
     mockApi();
     render(<App />);
     await ready();
     expect(within(document.querySelector("header.shell-bar")).getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "true");
-    expect(within(document.querySelector("header.shell-bar")).getByTestId("mode")).toHaveTextContent("MOCK mode: in-process mocks");
+    expect(within(document.querySelector("header.shell-bar")).getByTestId("mode")).toHaveTextContent("MOCK");
     const real = screen.getByTestId("mode-real");
-    expect(real).toHaveAttribute("aria-disabled", "true"); // Real is unavailable
-    expect(real.getAttribute("title")).toContain(REASON.slice(0, 40)); // the server's reason IS the tooltip now
-    expect(screen.queryByTestId("live-refusal")).not.toBeInTheDocument();
+    expect(real).toHaveAttribute("aria-disabled", "false"); // the in-process real wire needs no settings
   });
   it("a same-session reload does not show the modal again", async () => {
     mockApi();
@@ -125,32 +123,17 @@ describe("App", () => {
     expect(screen.queryByTestId("mode-modal")).toBeNull();
   });
 
-  it("choosing Real in the header when the server allows it POSTs /api/mode with {source:'real'}", async () => {
-    // Real IS available in this scenario: the app's own /api/info says so, so the shared TopMenu
-    // lets the click through; the server then 409s the switch and the honest refusal is shown.
-    const calls = mockApi({ runs: [], gate: null });
+  it("choosing Real switches the workspace mode: POST /api/mode, the badge flips, scenarios reload, the REAL modal line shows", async () => {
+    const calls = mockApi({ runs: [] });
     render(<App />);
     await ready();
-    // Re-mount with an info that says Real is available (the app fetched /api/info already; a fresh
-    // App instance picks up the new answer), then click Real.
-    cleanup();
-    globalThis.fetch = vi.fn(async (url, init) => {
-      const clean = String(url).split("?")[0];
-      calls.push({ url, body: init?.body ? JSON.parse(init.body) : null });
-      if (clean === "/api/mode") return { ok: false, status: 409, json: async () => ({ error: "real_not_available", message: REASON }) };
-      if (clean === "/api/info") return { ok: true, status: 200, json: async () => ({ ...INFO, realAvailable: true, realReason: null }) };
-      if (clean === "/api/shelf") return { ok: true, status: 200, json: async () => ({ shelfUrl: null }) };
-      if (clean === "/api/scenarios") return { ok: true, status: 200, json: async () => ({ scenarios: SCEN }) };
-      if (clean === "/api/spec") return { ok: true, status: 200, json: async () => SPEC };
-      if (clean === "/api/diagram") return { ok: true, status: 200, json: async () => DIAGRAM };
-      if (clean === "/api/talk-track") return { ok: true, status: 200, json: async () => ({ talkTrack: TALK }) };
-      return { ok: true, status: 200, json: async () => ({}) };
-    });
-    render(<App />);
-    await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-disabled", "false"));
+    fireEvent.click(screen.getByTestId("mode-modal-ok"));
     fireEvent.click(screen.getByTestId("mode-real"));
     await waitFor(() => expect(calls.some(({ url, body }) => String(url).endsWith("/api/mode") && body?.source === "real")).toBe(true));
-    await waitFor(() => expect(screen.getByTestId("live-refusal")).toHaveTextContent(REASON));
+    await waitFor(() => expect(screen.getByTestId("mode")).toHaveTextContent("REAL"));
+    await waitFor(() => expect(screen.getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "false"));
+    expect(await screen.findByTestId("mode-modal")).toHaveTextContent(/REAL mode \(lab-local\)/);
+    expect(screen.queryByTestId("live-refusal")).not.toBeInTheDocument();
   });
 
   it("a form: shows the dialog with defaults, shows a blocked submit's error, then the outcome", async () => {

@@ -14,8 +14,17 @@ import { DEMO, SPEC_SOURCES } from './spec.js';
 import { shelfInfo } from './shelfLink.js';
 import { readFileSettings, doorConfig, createRealDoor } from './gatewayReal.js';
 import { setAllowedOrigins } from './netguard.js';
+import { createRealLab, listRealScenarios } from './real/realRun.js';
 
-// Real mode = the shared gateway hop: an agent key from the shared settings file calling a live Privilege door.
+// Real mode = two things, both opt-in, neither on by default in the served container:
+//  1. The real elicitation wire: a real SDK client and a real SDK server (both in this process)
+//     exchange genuine MCP JSON-RPC over the lab's own loopback server; the person answers the
+//     real elicitation/create requests. Needs no settings; always available.
+//  2. The shared gateway hop (gatewayReal.js): an agent key from the shared settings file calling
+//     a live Privilege door. Owner-gated: the process must set MEL_GW_ENABLED=1 AND the MEL_GW_*
+//     settings must resolve to a door. The served Docker app never sets the flag.
+export function gatewayEnabledFrom(env = process.env) { return env.MEL_GW_ENABLED === '1'; }
+
 // The environment wins over the file: MEL_* variables overlay the parsed file text.
 export function realDoorFrom(env = process.env) {
   const p = env.STANDALONE_ENV || `${env.HOME || ''}/Development/.env`;
@@ -30,12 +39,23 @@ export { DEMO, SPEC_SOURCES };
 
 const WEB_DIST = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../web/dist');
 
-// runMode is the mode the lab runs in. The served app never passes it, so it is always 'mock' (Real is not reachable in this build);
-// it exists so the tests can show the gateway route is gated by the mode and not just unreachable.
-export function createApp({ health = createHealth(), workspaces = createWorkspaces(), webDist = WEB_DIST, proxyHosts = new Set(), runMode = 'mock' } = {}) {
+// runMode is gone: Real availability comes from the lab itself (the elicitation wire needs no
+// settings) and the gateway check is gated by MEL_GW_ENABLED + a resolvable door.
+export function createApp({ health = createHealth(), workspaces = createWorkspaces(), webDist = WEB_DIST, proxyHosts = new Set(), env = process.env, realLabs = null } = {}) {
   const app = express();
   app.disable('x-powered-by');
   app.use(makeHostCheck(proxyHosts));
+  // The real-mode MCP wire route is mounted before the same-origin middleware ON PURPOSE: the
+  // lab's own SDK client is not a browser, sends no Origin, and the Host check above still
+  // applies (loopback or a LAB_ALLOWED_HOSTS name). Browser-facing writes stay checked below.
+  // Route shape: /mcp/real/<runId (32 hex)>. The handler for that run lives in realLabs.
+  app.all('/mcp/real/*', (req, res) => {
+    const runId = /^\/([0-9a-f]{32})(?:\/|$)/.exec(req.url)?.[1];
+    const lab = runId && realLabs?.get?.(runId);
+    if (!lab?.handler) return res.status(404).json({ error: 'not_found' });
+    req.url = req.url.slice(`/mcp/real/${runId}`.length) || '/';
+    return lab.handler(req, res);
+  });
   app.use(makeSameOriginWrites(proxyHosts));
   app.use((_req, res, next) => { res.set('X-Content-Type-Options', 'nosniff'); next(); });
   app.use(express.json({ limit: '100kb' }));
@@ -51,31 +71,45 @@ export function createApp({ health = createHealth(), workspaces = createWorkspac
     req.workspaceId = id;
     next();
   });
-  // The mode is always mock. Real is not available here and says so (rule 19): GET /api/info carries the toggle shape,
-  // POST /api/mode accepts exactly {source} and refuses "real" with a clear 409, never changing the mode.
-  app.get('/api/info', (_req, res) => res.set('Cache-Control', 'no-store').json({ mode: 'mock', source: 'mock', realAvailable: false, realReason: LIVE_REFUSAL, modes: ['mock', 'live'], live: { available: false, reason: LIVE_REFUSAL }, simulated: true }));
+  // Rule 19 shape: the mode fields stay, the values are now real. `realAvailable` is true: the
+  // elicitation wire runs inside this process and needs no settings. `live` stays refused (the
+  // old name for a mode this lab never had); the gateway check is a separate owner-gated flag.
+  const gatewayOk = gatewayEnabledFrom(env) && Boolean(realDoorFrom(env));
+  const gatewayReason = !gatewayEnabledFrom(env)
+    ? 'The gateway check is owner-gated: start the lab with MEL_GW_ENABLED=1 and the MEL_GW_* settings (see the README).'
+    : (realDoorFrom(env) ? null : 'Real is not configured: the MEL_GW_* settings are missing or broken.');
+  app.get('/api/info', (_req, res) => res.set('Cache-Control', 'no-store').json({
+    mode: 'mock', source: 'mock', realAvailable: true, realReason: null,
+    real: { kind: 'in-process SDK wire', scenarios: listRealScenarios() },
+    modes: ['mock', 'real'],
+    live: { available: false, reason: LIVE_REFUSAL },
+    simulated: true,
+    gatewayCheck: { available: gatewayOk, reason: gatewayOk ? null : gatewayReason },
+  }));
   app.post('/api/mode', (req, res) => {
     res.set('Cache-Control', 'no-store');
     const body = req.body ?? {};
     if (typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some((k) => k !== 'source')) return res.status(400).json({ error: 'bad_request', message: 'the only accepted body field is { "source": "mock" | "real" }' });
     if (body.source !== 'mock' && body.source !== 'real') return res.status(400).json({ error: 'bad_source', message: 'source must be "mock" or "real"' });
-    if (body.source === 'real') {
-      // Gated by the run mode before anything is read: the served app is Mock, so MEL_GW_* in the environment never makes Real "available".
-      if (runMode !== 'real') return res.status(409).json({ error: 'mock_mode', message: LIVE_REFUSAL, source: 'mock' });
-      const door = realDoorFrom();
-      if (!door) return res.status(409).json({ error: 'real_not_available', message: LIVE_REFUSAL, source: 'mock' });
-      return res.json({ source: 'real', realAvailable: true, doors: door.apps, gateway: door.origin });
-    }
-    return res.json({ mode: 'mock', source: 'mock', realAvailable: false, realReason: LIVE_REFUSAL });
+    // The mode is per workspace: the runs a tab starts follow the mode that tab chose.
+    req.lab.setMode(body.source);
+    return res.json({ source: body.source, realAvailable: true });
   });
   app.get('/api/shelf', (_req, res) => { res.set('Cache-Control', 'no-store'); res.json(shelfInfo()); }); // the header "Shelf" button; before the /api 404 and outside the web-build check
   app.get('/api/spec', (_req, res) => res.json({ ...SPEC_SOURCES, findings: FINDINGS }));
   app.get('/api/talk-track', (_req, res) => res.json({ talkTrack: TALK_TRACK }));
   app.get('/api/diagram', (req, res) => {
-    const doc = diagramByName(typeof req.query.name === 'string' ? req.query.name : 'elicitation-actors');
+    // An explicit name is honoured (and 404s if unknown, without echoing it). No name: the
+    // workspace's mode picks the actors document — the real wire has its own.
+    const wanted = typeof req.query.name === 'string' ? req.query.name : (req.lab.mode === 'real' ? 'elicitation-actors-real' : 'elicitation-actors');
+    const doc = diagramByName(wanted);
     return doc ? res.json(doc) : res.status(404).json({ error: 'not_found' });
   });
-  app.get('/api/scenarios', (_req, res) => res.json({ scenarios: listScenarios() }));
+  app.get('/api/scenarios', (req, res) => {
+    // The list follows the workspace's mode: the two engines have different scenario sets.
+    if (req.lab.mode === 'real') return res.json({ scenarios: listRealScenarios(), mode: 'real' });
+    return res.json({ scenarios: listScenarios(), mode: 'mock' });
+  });
   app.post('/api/reset', (req, res) => res.json({ ...req.lab.reset(), workspace: req.workspaceId }));
   app.get('/api/runs', (req, res) => res.json({ runs: req.lab.list() }));
   app.get('/api/runs/:id', (req, res) => { const r = req.lab.get(req.params.id); return r ? res.json(r) : res.status(404).json({ error: 'not_found' }); });
@@ -85,7 +119,11 @@ export function createApp({ health = createHealth(), workspaces = createWorkspac
   app.post('/api/runs', async (req, res, next) => {
     const { scenarioId, caps, autopilot, user } = req.body ?? {};
     if (typeof scenarioId !== 'string') return res.status(400).json({ error: 'scenarioId_required' });
-    try { return res.status(201).json(await req.lab.start({ scenarioId, caps, autopilot, user })); } catch (e) { return fail(res, next, e); }
+    try {
+      // The workspace's mode decides which engine runs the scenario: the mock lab or the real wire.
+      if (req.lab.mode === 'real') return res.status(201).json(await req.lab.real.start({ scenarioId, autopilot, user }));
+      return res.status(201).json(await req.lab.start({ scenarioId, caps, autopilot, user }));
+    } catch (e) { return fail(res, next, e); }
   });
   app.post('/api/runs/:id/respond', async (req, res, next) => {
     const { action, content } = req.body ?? {};
@@ -94,10 +132,11 @@ export function createApp({ health = createHealth(), workspaces = createWorkspac
   });
 
   // One real gateway check: tools/list through the door, then the gateway's refusal for a tool nothing grants.
-  // Gated by mode: in Mock it answers 409 before any settings read, door, netguard permit or network access.
+  // Owner-gated: MEL_GW_ENABLED=1 on the process AND the MEL_GW_* settings must resolve to a door.
+  // In the served container (no flag) it answers 409 before any settings read, netguard permit or network access.
   app.post('/api/gateway-check', async (req, res) => {
-    if (runMode !== 'real') return res.status(409).json({ error: 'mock_mode', message: 'The gateway check is not available in Mock: this lab serves Mock only, so nothing is sent to a gateway.' });
-    const door = realDoorFrom();
+    if (!gatewayEnabledFrom(env)) return res.status(409).json({ error: 'mock_mode', message: 'The gateway check is not available in Mock: this lab serves Mock only, so nothing is sent to a gateway.' });
+    const door = realDoorFrom(env);
     if (!door) return res.status(409).json({ error: 'real_not_available', message: 'Real is not configured (the MEL_* settings are missing).' });
     if (req.body && Object.keys(req.body).some((k) => !['app', 'caller'].includes(k))) return res.status(400).json({ error: 'bad_request', detail: 'the only accepted body fields are { "app", "caller" }' });
     const app = String(req.body?.app || door.apps[0]);

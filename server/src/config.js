@@ -1,9 +1,10 @@
 // Deployment configuration. MEL_LAB_MODE is the one lab-specific setting (the shared settings file may carry it). A bare MODE is NOT read:
 // the shared file is read by every standalone app, and another app's MODE must not switch this one.
-// This lab has no live mode: the MCP server and the MCP client are both mocks inside the process, so there is nothing real to connect to.
-// Asking for live is refused with an honest message, never silently ignored.
+// "live" (a mode where this lab would proxy some outside MCP world) does not exist: asking for it is
+// refused with an honest message. Real mode is different — it is the lab's own SDK-on-SDK wire on
+// loopback (2026-12-05) and is switched per workspace at runtime (POST /api/mode), not at start-up.
 export const MODES = ['mock', 'live'];
-export const LIVE_REFUSAL = 'Live mode is not available in this lab. The MCP server and the MCP client here are both mocks inside this app, so there is no real server or client to connect to. It stays on Mock, and nothing was sent anywhere.';
+export const LIVE_REFUSAL = 'Live mode is not available in this lab: there is no outside MCP world for it to connect to. The lab has Mock and its own real SDK wire on loopback (per workspace, switched in the page); "live" as a start-up mode does not exist.';
 
 export function modeFrom(env = process.env) {
   const raw = env.MEL_LAB_MODE;
