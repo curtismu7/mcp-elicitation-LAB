@@ -31,14 +31,14 @@
     },
     {
       "id": "client",
-      "label": "Client (mock)",
+      "label": "Client (real SDK)",
       "group": "client",
       "x": 190,
       "y": 40
     },
     {
       "id": "server",
-      "label": "Server (mock)",
+      "label": "Server (real SDK)",
       "group": "server",
       "x": 380,
       "y": 40
