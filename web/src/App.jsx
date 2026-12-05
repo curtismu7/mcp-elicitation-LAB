@@ -49,7 +49,6 @@ export default function App() {
   const [capsKey, setCapsKey] = useState("default");
   const [play, setPlay] = useState("interactive");
   const [run, setRun] = useState(null);
-  const [justSwitched, setJustSwitched] = useState(false); // a mode switch just happened: the modal stays down this render (no pop over the demo)
   const [shown, setShown] = useState(0);
   const [speed, setSpeed] = useState(1);
   const [busy, setBusy] = useState(false);
@@ -71,18 +70,17 @@ export default function App() {
 
   // Rule 19: the mode shown is the mode that runs. Switching asks the server (POST /api/mode),
   // reloads the scenario list (the two modes have different scenario sets) and the diagram, and clears the run.
-  // A mid-run switch must also not pop the full-screen mode modal over the demo the visitor is
-  // watching: the switch is deliberate, the badge + new scenario list are the visible change, and
-  // the modal explains the new mode the next time the page opens idle (justSwitched suppresses it
-  // for this render; the run clears as before so no MOCK hops sit under a REAL badge).
+  // A mid-run switch must not pop the full-screen mode modal over the demo the visitor is watching:
+  // the switch IS the announcement (the badge + the new scenario list show it), so the lab marks the
+  // new mode seen in the same sessionStorage the modal reads — the same thing "Got it" does. The
+  // modal still introduces each mode the first time the page opens into it cold.
   const chooseMode = useCallback((v) => {
     if (v === mode) return;
+    try { sessionStorage.setItem("mel-mode-seen-" + v, "1"); } catch { /* blocked: the modal may re-show, which is fine */ }
     postMode(v).then(() => {
-      setJustSwitched(true);
       setMode(v); setLiveMsg(""); setRun(null); setShown(0); setError(""); clearTimeout(timer.current);
       getScenarios().then((s) => { setScenarios(s.scenarios); setScenarioId(s.scenarios[0]?.id ?? ""); }).catch(() => {});
       getDiagram().then(setDiagram).catch(() => {});
-      setTimeout(() => setJustSwitched(false), 0); // this render cycle only
     }, (e) => setLiveMsg(e.message || LIVE_FALLBACK));
   }, [mode]);
 
@@ -226,7 +224,7 @@ export default function App() {
       {/* A run on screen owns the page (2026-12-05): a mid-run Mock|Real switch must not pop the
           full-screen modal over the demo. The mode still switches; the modal explains itself the
           next time the page opens with no run. `suppress` is the shared component's own escape hatch. */}
-      <ModeModal mode={mode} lines={{ mock: MOCK_LINE, real: REAL_LINE }} storageKey="mel-mode" suppress={justSwitched} />
+      <ModeModal mode={mode} lines={{ mock: MOCK_LINE, real: REAL_LINE }} storageKey="mel-mode" />
       <HelpDialog isOpen={helpOpen} onClose={() => setHelpOpen(false)} sections={HELP_SECTIONS} docsUrl="https://github.com/curtismu7/mcp-elicitation-LAB#readme" />
 
     </div>

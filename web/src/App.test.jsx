@@ -123,16 +123,32 @@ describe("App", () => {
     expect(screen.queryByTestId("mode-modal")).toBeNull();
   });
 
-  it("choosing Real switches the workspace mode: POST /api/mode, the badge flips, scenarios reload, the REAL modal line shows", async () => {
+  it("choosing Real switches the workspace mode: POST /api/mode, the badge flips, scenarios reload, no modal pop over the session", async () => {
     const calls = mockApi({ runs: [] });
+    const REAL_SCEN = [{ id: "form-accept-real", group: "Form mode", title: "Real wire: form, the person accepts", blurb: "b3", tool: "t", spec: ["Form Mode"], expectedFindings: [] }];
+    let source = "mock";
     render(<App />);
     await ready();
     fireEvent.click(screen.getByTestId("mode-modal-ok"));
+    globalThis.fetch = vi.fn(async (url, init) => {
+      const clean = String(url).split("?")[0];
+      calls.push({ url: clean, body: init?.body ? JSON.parse(init.body) : null });
+      if (clean === "/api/mode") { source = init?.body ? JSON.parse(init.body).source : source; return { ok: true, status: 200, json: async () => ({ source, realAvailable: true }) }; }
+      if (clean === "/api/scenarios") return { ok: true, status: 200, json: async () => ({ scenarios: source === "real" ? REAL_SCEN : SCEN }) };
+      if (clean === "/api/info") return { ok: true, status: 200, json: async () => INFO };
+      if (clean === "/api/shelf") return { ok: true, status: 200, json: async () => ({ shelfUrl: null }) };
+      if (clean === "/api/spec") return { ok: true, status: 200, json: async () => SPEC };
+      if (clean === "/api/diagram") return { ok: true, status: 200, json: async () => DIAGRAM };
+      if (clean === "/api/talk-track") return { ok: true, status: 200, json: async () => ({ talkTrack: TALK }) };
+      return { ok: true, status: 200, json: async () => ({}) };
+    });
     fireEvent.click(screen.getByTestId("mode-real"));
     await waitFor(() => expect(calls.some(({ url, body }) => String(url).endsWith("/api/mode") && body?.source === "real")).toBe(true));
     await waitFor(() => expect(screen.getByTestId("mode")).toHaveTextContent("REAL"));
     await waitFor(() => expect(screen.getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "false"));
-    expect(await screen.findByTestId("mode-modal")).toHaveTextContent(/REAL mode \(lab-local\)/);
+    // the switch is its own announcement: the badge and the real scenario list, not a modal over the page
+    expect(screen.queryByTestId("mode-modal")).toBeNull();
+    expect(await screen.findByText(/Real wire:/)).toBeInTheDocument(); // the real scenarios arrived
     expect(screen.queryByTestId("live-refusal")).not.toBeInTheDocument();
   });
 
