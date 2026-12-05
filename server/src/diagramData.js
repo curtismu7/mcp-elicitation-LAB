@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { validateDiagram } from './diagramStudioValidate.js';
 
 const DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../diagrams');
-export const DIAGRAM_NAMES = ['elicitation-actors'];
+export const DIAGRAM_NAMES = ['elicitation-actors', 'elicitation-actors-real'];
 
 export function loadDiagram(name) {
   const doc = JSON.parse(fs.readFileSync(path.join(DIR, `${name}.json`), 'utf8'));

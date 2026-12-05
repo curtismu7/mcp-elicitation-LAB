@@ -4,6 +4,7 @@ import { allPassed, runChecks } from './doctor.js';
 import { assertBindAllowed, bindHost, parseAllowedHosts, proxyHostSet, resolvePort } from './safety.js';
 import { modeFrom } from './config.js';
 import { applySharedSettings } from './settings.js';
+import { createRealLabs } from './workspaces.js';
 
 const allowedNames = parseAllowedHosts(); // LAB_ALLOWED_HOSTS, before any server or timer starts
 
@@ -20,4 +21,5 @@ if (!allPassed(checks)) {
 const mode = modeFrom(process.env);
 const host = assertBindAllowed(bindHost(), process.env);
 const port = resolvePort();
-createApp({ proxyHosts: proxyHostSet(allowedNames, port) }).listen(port, host, () => console.log(`[mcp-elicitation-lab] simulated lab at http://${host}:${port}/ (${mode} mode; loopback, no outbound network; health: /api/health)`));
+const realLabs = createRealLabs();
+createApp({ proxyHosts: proxyHostSet(allowedNames, port), realLabs }).listen(port, host, () => console.log(`[mcp-elicitation-lab] lab at http://${host}:${port}/ (mock + real SDK elicitation wire on loopback; gateway check owner-gated; health: /api/health)`));

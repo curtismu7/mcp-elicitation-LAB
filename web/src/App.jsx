@@ -33,8 +33,10 @@ function initialTheme() {
   return "auto";
 }
 const LIVE_FALLBACK = "Live mode is not available in this lab. It stays on Mock.";
-// The Real-or-mock modal's line (shared/mode-modal). This lab only has mock (its /api/info says so and Live is refused), so the mode is fixed; the UNVERIFIED hedge stays.
+// The Real-or-mock modal's line (shared/mode-modal). The lab HAS a real wire now (a real SDK
+// client and server in this process); the modal line follows the workspace's mode.
 export const MOCK_LINE = "MOCK mode, simulated: the MCP server and the MCP client are both mocks inside this app, and no URL you see is ever opened or fetched. Real MCP clients were not probed, and the spec pages this lab did not read are UNVERIFIED.";
+export const REAL_LINE = "REAL mode (lab-local): the MCP client and server are real SDK builds talking real MCP wire on loopback inside this app, and your answers go onto that wire. Nothing leaves this machine; the out-of-band page is still a lab object, and no URL is opened.";
 const hashScenario = () => { const m = /^#scenario-([a-z0-9-]{1,40})$/.exec(window.location.hash); return m ? m[1] : null; };
 
 export default function App() {
@@ -59,16 +61,23 @@ export default function App() {
   const [helpOpen, setHelpOpen] = useState(false);
   const [openKey, setOpenKey] = useState(null);
   const [theme, setTheme] = useState(initialTheme);
+  const [mode, setMode] = useState("mock"); // the workspace's mode: mock | real (server is the source of truth)
   const [fontStep, setFontStep] = useState(() => { try { const f = localStorage.getItem("mce.font"); return ["S", "M", "L"].includes(f) ? f : "M"; } catch { return "M"; } });
   const timer = useRef(null);
 
   useEffect(() => { if (theme === "auto") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = theme; }, [theme]);
   useEffect(() => { applyFontSize(fontStep); try { localStorage.setItem("mce.font", fontStep); } catch { /* not remembered */ } }, [fontStep]);
 
-  // Rule 19: Real asks the server, which refuses with 409 and the honest reason; the page stays in Mock and the data is reloaded.
-  const chooseReal = () => {
-    postMode("real").then(() => setLiveMsg(""), (e) => setLiveMsg(e.message || LIVE_FALLBACK));
-  };
+  // Rule 19: the mode shown is the mode that runs. Switching asks the server (POST /api/mode),
+  // reloads the scenario list (the two modes have different scenario sets) and the diagram, and clears the run.
+  const chooseMode = useCallback((v) => {
+    if (v === mode) return;
+    postMode(v).then(() => {
+      setMode(v); setLiveMsg(""); setRun(null); setShown(0); setError(""); clearTimeout(timer.current);
+      getScenarios().then((s) => { setScenarios(s.scenarios); setScenarioId(s.scenarios[0]?.id ?? ""); }).catch(() => {});
+      getDiagram(DIAGRAM).then(setDiagram).catch(() => {});
+    }, (e) => setLiveMsg(e.message || LIVE_FALLBACK));
+  }, [mode]);
 
   const pickTheme = (next) => {
     try { if (next === "auto") localStorage.removeItem(THEME_KEY); else localStorage.setItem(THEME_KEY, next); } catch { /* not remembered */ }
@@ -134,13 +143,13 @@ export default function App() {
         <span className="shell-brand">
           <span className="shell-logo" aria-hidden="true">EL</span>
           <h1>MCP Elicitation LAB</h1>
-          <span className="shell-badge" data-testid="mode" title="Mode: mock. The MCP server and client are in-process mocks.">MOCK<span className="sr-only"> mode: in-process mocks</span></span>
+          <span className="shell-badge" data-testid="mode" data-mode={mode} title={mode === "real" ? "Mode: real. A real SDK client and server exchange real MCP wire on loopback inside this lab." : "Mode: mock. The MCP server and client are in-process mocks."}>{mode === "real" ? "REAL" : "MOCK"}<span className="sr-only"> mode</span></span>
         </span>
         <nav className="shell-nav" aria-label="Pages">
           <a href="#main" aria-current="page">Elicitation</a>
         </nav>
         <TopMenu
-          mode={{ value: "mock", onChange: (v) => { if (v === "real") chooseReal(); }, realAvailable: info ? info.realAvailable : null, realHint: info?.realReason || LIVE_FALLBACK }}
+          mode={{ value: mode, onChange: chooseMode, realAvailable: info ? info.realAvailable : null, realHint: info?.realReason || LIVE_FALLBACK }}
           theme={{ value: theme, onChange: pickTheme }}
           fontSize={{ value: fontStep, onChange: setFontStep }}
           present={{ active: presenter, onToggle: () => setPresenter((v) => !v), label: "Presenter (P)" }}
@@ -158,7 +167,7 @@ export default function App() {
         {liveMsg && <p className="field-error" role="status" data-testid="live-refusal">{liveMsg}</p>}
         {!presenter && <p className="intro">An MCP server in the middle of a tool call needs more from the person. It asks the client, in <strong>form</strong> mode or <strong>URL</strong> mode, and the person can accept, decline or cancel. Pick a scenario, change what the client declares, and watch the messages, the dialog and the rules.</p>}
 
-        {info?.realAvailable && <PrivilegeCheck />}
+        {info?.gatewayCheck?.available && <PrivilegeCheck />}
         <p className="sr-only" role="status" aria-live="polite">{resetMsg}</p>
         {presenter && say.length > 0 && (
           <aside className="presenter-say" data-testid="presenter-say" aria-label="Talk track for this scenario">
@@ -207,7 +216,7 @@ export default function App() {
         {!presenter && <SpecPanel spec={spec} />}
       </main>
       <TalkTrackDialog isOpen={talkOpen} onClose={() => setTalkOpen(false)} talk={talk ?? []} />
-      <ModeModal mode="mock" lines={{ mock: MOCK_LINE }} storageKey="mel-mode" />
+      <ModeModal mode={mode} lines={{ mock: MOCK_LINE, real: REAL_LINE }} storageKey="mel-mode" />
       <HelpDialog isOpen={helpOpen} onClose={() => setHelpOpen(false)} sections={HELP_SECTIONS} docsUrl="https://github.com/curtismu7/mcp-elicitation-LAB#readme" />
 
     </div>

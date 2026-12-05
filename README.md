@@ -1,6 +1,6 @@
 # MCP Elicitation LAB
 
-An MCP server in the middle of a tool call needs more from the person, and asks the client for it in form mode or URL mode. This lab runs 19 scenarios against a mock server and a mock client that follows the spec's rules, shows the raw JSON-RPC of every message, builds the dialog a compliant client must show, and reports findings when a server breaks a MUST or SHOULD.
+An MCP server in the middle of a tool call needs more from the person, and asks the client for it in form mode or URL mode. This lab runs 19 scenarios against a mock server and a mock client that follows the spec's rules, shows the raw JSON-RPC of every message, builds the dialog a compliant client must show, and reports findings when a server breaks a MUST or SHOULD. **Real mode** (2026-12-05) adds a second wire: a real `@modelcontextprotocol` SDK client and server (2.4.0) inside this process exchange real `elicitation/create` requests over loopback Streamable HTTP, and the person answers those for real — same stories, same findings, real protocol machinery.
 
 Tier: Tester
 Repo: https://github.com/curtismu7/mcp-elicitation-LAB
@@ -8,7 +8,7 @@ Catalog: D37
 
 Catalog D37 ("MCP elicitation lab") is an existing row of the demo catalog, not a placeholder. The catalog lists its kind as Demo; this README declares Tester because the app probes and scores a server's behaviour against the spec rather than telling a customer story.
 
-**Spec basis.** MCP revision **2025-11-25**, plus the current draft as a labelled difference. Both elicitation pages were read in full on 2026-10-22. `basic/security_best_practices`, `basic/authorization` and `basic/patterns/mrtr` were NOT read, so anything about them is UNVERIFIED. Real clients (do they implement URL mode?) were not probed against this lab. One client is now answered from documentation, not probing: the official Claude Code changelog (read 2026-12-04) shows Claude Code implements form-mode elicitation and added URL mode in 2.1.281 (2026-09-23) on 2026-07-28 protocol connections, and Anthropic's 2026-11-24 announcement marks elicitation generally available in Claude products. Other clients remain UNVERIFIED. See `docs/safety.md`.
+**Spec basis.** MCP revision **2025-11-25**, plus the current draft as a labelled difference. Both elicitation pages were read in full on 2026-10-22. `basic/security_best_practices`, `basic/authorization` and `basic/patterns/mrtr` were NOT read, so anything about them is UNVERIFIED. Real clients (do they implement URL mode?) were not probed against this lab; one client is answered from documentation: the official Claude Code changelog (read 2026-12-04) shows Claude Code implements form-mode elicitation and added URL mode in 2.1.281 (2026-09-23) on 2026-07-28 protocol connections, and Anthropic's 2026-11-24 announcement marks elicitation generally available in Claude products. Other clients remain UNVERIFIED. See `docs/safety.md`.
 
 ## What is simulated
 
@@ -111,14 +111,23 @@ Runs the server (vitest), the web UI (vitest) and the repo checks (`node --test 
 
 ---
 
-## Real mode: not reachable in this build
+## Real mode: a real SDK elicitation wire on loopback
 
-This lab serves **Mock only**. `GET /api/info` always reports `realAvailable: false`, so the page never
-shows the Privilege gateway card, and `MEL_LAB_MODE=live` refuses to start.
+Real mode (2026-12-05) is a **real MCP exchange the lab performs itself**: a real `@modelcontextprotocol`
+client (2.4.0) and a real SDK server, both inside this process, speak genuine MCP JSON-RPC over Streamable
+HTTP on an ephemeral loopback listener while the run parks at every real `elicitation/create` and the
+person's answer goes onto the wire. The server tools mirror the mock stories (form booking, URL-mode key
+storage, the sloppy forms and URLs), and the lab's linter reads the real wire traffic, so the same
+findings appear from a real exchange. Nothing leaves the machine: the netguard stays on, and a test
+asserts zero non-loopback attempts across every real scenario. `POST /api/mode {"source":"real"}`
+switches the workspace (the mode is per tab); the scenario list, the dialogs, the findings and the
+diagram all follow the mode (`elicitation-actors-real.json` is the real-wire actors document).
 
-The server still carries the shared gateway hop (`server/src/gatewayReal.js`, the `MEL_GW_*` settings
-keys) from the family's Real-mode wiring. It is **not wired up**: `POST /api/gateway-check` is gated by
-the mode and always answers `409 {"error":"mock_mode"}` in the served app, before any settings read,
-netguard permit or network access. Setting `MEL_GW_URL` and an agent key does not change that. The tests
-cover the gate with the real netguard (zero attempts in Mock) and, through a test-only `runMode` option
-of `createApp`, the route working against a loopback stub gateway.
+The shared gateway hop (`server/src/gatewayReal.js`, the `MEL_GW_*` settings keys) is the second real
+surface, **owner-gated**: `POST /api/gateway-check` (tools/list + the refusal probe through a live
+Privilege gateway app) answers `409 {"error":"mock_mode"}` unless the process is started with
+`MEL_GW_ENABLED=1` AND the `MEL_GW_*` settings resolve to a gateway app. The served Docker app never sets the
+flag, so it never reads the settings file, never permits a non-loopback host and never reaches a gateway;
+the web app shows the gateway card only when `/api/info` reports the check available. The tests cover the
+gate (no flag → no settings read, zero netguard attempts) and the route working against a loopback stub
+gateway app with the flag set.
