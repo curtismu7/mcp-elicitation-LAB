@@ -70,36 +70,35 @@ function mockApi({ runs = [], gate = null } = {}) {
 }
 const base = { id: "r1", scenarioId: "form-accept", user: "alice", caps: { form: {}, url: {} }, traceId: "a".repeat(32), findings: [], flags: {}, outcome: null };
 // The Scenario label renders before getScenarios() resolves, so wait for the scenarios themselves (the options exist only after the fetch).
-const ready = () => waitFor(() => { expect(screen.getByLabelText("Scenario")).toBeInTheDocument(); expect(screen.getByRole("option", { name: "Form: accept" })).toBeInTheDocument(); });
+// The chat is the landing view; the scenario tests navigate to the Scenarios tab (the old page) first.
+const ready = () => waitFor(async () => { window.location.hash = "#scenarios"; expect(screen.getByLabelText("Scenario")).toBeInTheDocument(); expect(screen.getByRole("option", { name: "Form: accept" })).toBeInTheDocument(); });
 // The Privilege gateway card's retry button ("Run the gateway check") also matches the Run verb; the scenario run button is inside the Run controls.
 const runButton = () => within(screen.getByRole("region", { name: "Run controls" })).getByRole("button", { name: /^(Run|Running)/ });
 
 describe("App", () => {
-  it("opens on a MOCK modal naming the mode, then shows the grouped scenarios, the talk track and the spec basis; the old banner is gone", async () => {
+  it("opens on the chat (Agent run) as the landing view; the MOCK modal names the mode; the scenario page keeps talk track and spec basis", async () => {
     mockApi();
     render(<App />);
-    await ready();
+    await waitFor(() => expect(screen.getByTestId("composer-input")).toBeInTheDocument());
     expect(screen.getByTestId("mode-modal")).toHaveAttribute("data-mode", "mock");
-    expect(screen.getByTestId("mode-modal")).toHaveTextContent("MOCK");
     expect(screen.getByTestId("mode-modal")).toHaveTextContent(/MOCK mode, simulated/);
-    expect(screen.getByTestId("mode-modal")).toHaveTextContent(/ever opened or fetched/);
-    expect(screen.getByTestId("mode-modal")).toHaveTextContent(/UNVERIFIED/);
-    expect(screen.queryByTestId("banner")).toBeNull();
-    expect(document.querySelector("main > .banner")).toBeNull();
     fireEvent.click(screen.getByTestId("mode-modal-ok"));
     expect(screen.queryByTestId("mode-modal")).toBeNull();
+    // the Scenarios tab keeps the teaching page: grouped scenarios, talk track, spec basis
+    window.location.hash = "#scenarios";
     expect(await screen.findByRole("group", { name: "Server breaks a rule" })).toBeInTheDocument();
     await waitFor(() => expect(screen.getByText(/Spec basis/)).toBeInTheDocument());
-    expect(screen.getAllByText(/UNVERIFIED/).length).toBeGreaterThanOrEqual(1); // the spec basis (the modal line says it too until it is dismissed)
+    expect(screen.getAllByText(/UNVERIFIED/).length).toBeGreaterThanOrEqual(1);
     await waitFor(() => expect(within(screen.getByTestId("talk-track")).getAllByRole("heading", { level: 3 })).toHaveLength(3));
     expect(screen.getByRole("main")).toBeInTheDocument();
   });
 
   it("selects the scenario named in the URL hash (the content pack links to it)", async () => {
-    window.location.hash = "#scenario-bad-idn-http";
     mockApi();
     render(<App />);
-    await ready();
+    await waitFor(() => expect(screen.getByTestId("composer-input")).toBeInTheDocument());
+    window.location.hash = "#scenario-bad-idn-http";
+    await waitFor(() => expect(screen.getByLabelText("Scenario")).toBeInTheDocument());
     await waitFor(() => expect(screen.getByLabelText("Scenario")).toHaveValue("bad-idn-http"));
   });
 

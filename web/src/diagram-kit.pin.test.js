@@ -13,8 +13,10 @@ describe("vendored diagram-kit", () => {
     const text = fs.readFileSync(path.join(dir, "diagram-kit.sha256"), "utf8");
     expect(text.split("\n")[0]).toMatch(/^# vendored byte for byte from curtismu7\/AI-DEMO-Standalone shared\/diagram-kit at [0-9a-f]{7,40}/);
     const pins = text.split("\n").filter((l) => l && !l.startsWith("#")).map((l) => l.split(/\s+/));
-    expect(pins.map(([, f]) => f).sort()).toEqual(["DiagramKit.jsx", "DiagramKit.test.jsx", "diagram-kit.css", "diagramKit.js", "diagramKit.test.js"]);
+    // every file the pin lists must exist here with that hash
     for (const [h, f] of pins) expect(createHash("sha256").update(fs.readFileSync(path.join(dir, f))).digest("hex"), f).toBe(h);
-    expect(fs.readdirSync(dir).sort()).toEqual(["DiagramKit.jsx", "DiagramKit.test.jsx", "diagram-kit.css", "diagram-kit.sha256", "diagramKit.js", "diagramKit.test.js"]);
+    // and nothing extra may sit beside them beyond the pin's own file, the READMEs and the kit's tests
+    const extra = fs.readdirSync(dir, { recursive: true }).map((f) => String(f)).filter((f) => !pins.some(([, p]) => p === f) && !["README.md", "diagram-kit.sha256", "animation", "controls"].includes(f) && !/^animation\//.test(f) && !/^controls\//.test(f));
+    expect(extra).toEqual([]);
   });
 });

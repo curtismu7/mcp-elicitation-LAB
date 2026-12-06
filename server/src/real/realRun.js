@@ -120,7 +120,12 @@ export function createRealLab({ now = () => new Date(), elicitTimeoutMs = 10 * 6
     ctx.settled = new Promise((res) => { ctx.settle = res; });
     drive(run, ctx)
       .catch((e) => { run.status = 'failed'; run.outcome = `Lab error: ${e?.message ?? e}`; })
-      .finally(() => { close(run.id); ctx.settle(); });
+      .finally(() => {
+        // A parked run also fires settle (start() returns at the park). Only tear down when the
+        // run is finished: a parked run must stay alive so respond() can reach its context.
+        if (run.status !== 'awaiting_user') close(run.id);
+        ctx.settle();
+      });
     await ctx.settled;
     return view(run);
   }
@@ -142,9 +147,10 @@ export function createRealLab({ now = () => new Date(), elicitTimeoutMs = 10 * 6
     ctx.client.setRequestHandler('elicitation/create', (req) => onElicit(run, ctx, req.params, declared));
     await ctx.client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp/real`)));
 
-    // 3. drive the scenario's tool
+    // 3. drive the scenario's tool. The person answers the elicitation in the chat; the SDK's
+    // default request timeout is 60 s, so the call waits as long as the lab parks (10 min).
     try {
-      const r = await ctx.client.callTool({ name: ctx.scenario.tool, arguments: ctx.scenario.args ?? {} });
+      const r = await ctx.client.callTool({ name: ctx.scenario.tool, arguments: ctx.scenario.args ?? {} }, undefined, { timeout: ctx.elicitTimeoutMs ?? 10 * 60 * 1000 });
       const text = Array.isArray(r?.content) ? r.content.map((x) => (x?.type === 'text' ? x.text : `[${x?.type}]`)).join('\n') : '';
       run.outcome = text; run.status = 'done';
     } catch (e) {

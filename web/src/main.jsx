@@ -2,6 +2,8 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import "@xyflow/react/dist/style.css";
 import "./styles/standalone-ui.css";
+import "./agent-run/agent-run.css";
+import "./evidence/evidence.css";
 import "./top-menu/top-menu.css";
 import "./components/JsonPane.css";
 import "./components/VerifyMark.css";
