@@ -12,6 +12,7 @@ import VerifyMark from "./components/VerifyMark.jsx";
 import TopMenu, { applyFontSize } from "./top-menu/TopMenu.jsx";
 import TalkTrackDialog from "./talk-track/TalkTrackDialog.jsx";
 import ModeModal from "./mode-modal/ModeModal.jsx";
+import AgentRunTab from "./AgentRunTab.jsx";
 import HelpDialog from "./help-dialog/HelpDialog.jsx";
 import { HELP_SECTIONS } from "./helpContent";
 import { workspaceId } from "./workspace.js";
@@ -46,6 +47,20 @@ export default function App() {
   const [diagram, setDiagram] = useState(null);
   const [talk, setTalk] = useState(null);
   const [scenarioId, setScenarioId] = useState("");
+  const [tab, setTab] = useState(() => {
+    const h = window.location.hash.replace("#", "");
+    if (/^scenario-[a-z0-9-]{1,40}$/.test(h)) return "scenarios"; // hand-off links land where they did
+    return ["agent", "scenarios"].includes(h) ? h : "agent"; // the default is now the chat
+  });
+  useEffect(() => {
+    const onHash = () => {
+      const h = window.location.hash.replace("#", "");
+      if (/^scenario-[a-z0-9-]{1,40}$/.test(h)) { setTab("scenarios"); setScenarioId(h.replace("scenario-", "")); }
+      else if (["agent", "scenarios"].includes(h)) setTab(h);
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
   const [capsKey, setCapsKey] = useState("default");
   const [play, setPlay] = useState("interactive");
   const [run, setRun] = useState(null);
@@ -150,8 +165,9 @@ export default function App() {
           <h1>MCP Elicitation LAB</h1>
           <span className="shell-badge" data-testid="mode" data-mode={mode} title={mode === "real" ? "Mode: real. A real SDK client and server exchange real MCP wire on loopback inside this lab." : "Mode: mock. The MCP server and client are in-process mocks."}>{mode === "real" ? "REAL" : "MOCK"}<span className="sr-only"> mode</span></span>
         </span>
-        <nav className="shell-nav" aria-label="Pages">
-          <a href="#main" aria-current="page">Elicitation</a>
+        <nav className="shell-nav" aria-label="Views">
+          <a href="#agent" aria-current={tab === "agent" ? "page" : undefined}>Agent run</a>
+          <a href="#scenarios" aria-current={tab === "scenarios" ? "page" : undefined}>Scenarios</a>
         </nav>
         <TopMenu
           mode={{ value: mode, onChange: chooseMode, realAvailable: info ? info.realAvailable : null, realHint: info?.realReason || LIVE_FALLBACK }}
@@ -170,55 +186,61 @@ export default function App() {
 
       <main id="main">
         {liveMsg && <p className="field-error" role="status" data-testid="live-refusal">{liveMsg}</p>}
-        {!presenter && <p className="intro">An MCP server in the middle of a tool call needs more from the person. It asks the client, in <strong>form</strong> mode or <strong>URL</strong> mode, and the person can accept, decline or cancel. Pick a scenario, change what the client declares, and watch the messages, the dialog and the rules.</p>}
-
-        {info?.gatewayCheck?.available && <PrivilegeCheck />}
         <p className="sr-only" role="status" aria-live="polite">{resetMsg}</p>
-        {presenter && say.length > 0 && (
-          <aside className="presenter-say" data-testid="presenter-say" aria-label="Talk track for this scenario">
-            {say.map((t) => <p key={t.id}><strong>{t.title}.</strong> {t.say}</p>)}
-          </aside>
-        )}
-        <section className="controls" aria-label="Run controls">
-          <label>Scenario
-            <select value={scenarioId} onChange={(e) => setScenarioId(e.target.value)}>
-              {groups.map((g) => <optgroup key={g} label={g}>{scenarios.filter((s) => s.group === g).map((s) => <option key={s.id} value={s.id}>{s.title}</option>)}</optgroup>)}
-            </select>
-          </label>
-          <label>Client declares
-            <select value={capsKey} onChange={(e) => setCapsKey(e.target.value)}>{Object.entries(CAP_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
-          </label>
-          <label>The person
-            <select value={play} onChange={(e) => setPlay(e.target.value)}>
-              <option value="interactive">decides (I choose)</option><option value="accept">accepts (autopilot)</option><option value="decline">declines (autopilot)</option><option value="cancel">cancels (autopilot)</option>
-            </select>
-          </label>
-          <label>Speed
-            <select value={speed} onChange={(e) => setSpeed(Number(e.target.value))}>{SPEEDS.map((s) => <option key={s} value={s}>{s}x</option>)}</select>
-          </label>
-          {/* ui-pattern: allow P9 Run is the page's one primary action (the gateway card's retry is card chrome) */}
-          <button className="primary" aria-disabled={busy || !scenarioId} onClick={onRun}>{busy ? "Running…" : "Run"}</button>
-          <button aria-disabled={!run} onClick={() => { if (run) animate(transcript.length); }}>Simulate again</button>
-        </section>
-        {sc && <p className="muted">{sc.blurb} Spec: {sc.spec.join("; ")}.</p>}
-        {error && <p className="field-error" role="alert">{error}</p>}
-
-        <FlowDiagram diagram={diagram} transcript={transcript} shown={shown} resetKey={resetKey} />
-
-        {waiting && <ClientDialog key={key} pending={run.pending} onRespond={onRespond} busy={busy} />}
-
-        {run && (
+        {tab === "scenarios" ? (
           <>
-            <h2>Messages <span className="status" data-state={run.status}>{STATUS[run.status] ?? run.status}</span></h2>
-            <p className="muted">Client declared{run.caps === null ? <>: <code>no elicitation capability</code></> : " these capabilities:"} trace {run.traceId}</p>
-            {run.caps !== null && <Json value={{ elicitation: run.caps }} label="Client capabilities" hot={["elicitation", "form", "url"]} />}
-            <Transcript transcript={transcript} shown={shown} />
-            {run.outcome && shown >= transcript.length && <p className="outcome" role="status" data-testid="outcome"><strong>Outcome:</strong> {run.outcome}</p>}
-            {shown >= transcript.length && <Findings findings={run.findings} expected={sc?.expectedFindings} />}
+            {!presenter && <p className="intro">An MCP server in the middle of a tool call needs more from the person. It asks the client, in <strong>form</strong> mode or <strong>URL</strong> mode, and the person can accept, decline or cancel. Pick a scenario, change what the client declares, and watch the messages, the dialog and the rules.</p>}
+
+            {info?.gatewayCheck?.available && <PrivilegeCheck />}
+            {presenter && say.length > 0 && (
+              <aside className="presenter-say" data-testid="presenter-say" aria-label="Talk track for this scenario">
+                {say.map((t) => <p key={t.id}><strong>{t.title}.</strong> {t.say}</p>)}
+              </aside>
+            )}
+            <section className="controls" aria-label="Run controls">
+              <label>Scenario
+                <select value={scenarioId} onChange={(e) => setScenarioId(e.target.value)}>
+                  {groups.map((g) => <optgroup key={g} label={g}>{scenarios.filter((s) => s.group === g).map((s) => <option key={s.id} value={s.id}>{s.title}</option>)}</optgroup>)}
+                </select>
+              </label>
+              <label>Client declares
+                <select value={capsKey} onChange={(e) => setCapsKey(e.target.value)}>{Object.entries(CAP_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+              </label>
+              <label>The person
+                <select value={play} onChange={(e) => setPlay(e.target.value)}>
+                  <option value="interactive">decides (I choose)</option><option value="accept">accepts (autopilot)</option><option value="decline">declines (autopilot)</option><option value="cancel">cancels (autopilot)</option>
+                </select>
+              </label>
+              <label>Speed
+                <select value={speed} onChange={(e) => setSpeed(Number(e.target.value))}>{SPEEDS.map((s) => <option key={s} value={s}>{s}x</option>)}</select>
+              </label>
+              {/* ui-pattern: allow P9 Run is the page's one primary action (the gateway card's retry is card chrome) */}
+              <button className="primary" aria-disabled={busy || !scenarioId} onClick={onRun}>{busy ? "Running…" : "Run"}</button>
+              <button aria-disabled={!run} onClick={() => { if (run) animate(transcript.length); }}>Simulate again</button>
+            </section>
+            {sc && <p className="muted">{sc.blurb} Spec: {sc.spec.join("; ")}.</p>}
+            {error && <p className="field-error" role="alert">{error}</p>}
+
+            <FlowDiagram diagram={diagram} transcript={transcript} shown={shown} resetKey={resetKey} />
+
+            {waiting && <ClientDialog key={key} pending={run.pending} onRespond={onRespond} busy={busy} />}
+
+            {run && (
+              <>
+                <h2>Messages <span className="status" data-state={run.status}>{STATUS[run.status] ?? run.status}</span></h2>
+                <p className="muted">Client declared{run.caps === null ? <>: <code>no elicitation capability</code></> : " these capabilities:"} trace {run.traceId}</p>
+                {run.caps !== null && <Json value={{ elicitation: run.caps }} label="Client capabilities" hot={["elicitation", "form", "url"]} />}
+                <Transcript transcript={transcript} shown={shown} />
+                {run.outcome && shown >= transcript.length && <p className="outcome" role="status" data-testid="outcome"><strong>Outcome:</strong> {run.outcome}</p>}
+                {shown >= transcript.length && <Findings findings={run.findings} expected={sc?.expectedFindings} />}
+              </>
+            )}
+            {!presenter && <TalkTrack talk={talk} />}
+            {!presenter && <SpecPanel spec={spec} />}
           </>
+        ) : (
+          <AgentRunTab resetKey={resetKey} />
         )}
-        {!presenter && <TalkTrack talk={talk} />}
-        {!presenter && <SpecPanel spec={spec} />}
       </main>
       <TalkTrackDialog isOpen={talkOpen} onClose={() => setTalkOpen(false)} talk={talk ?? []} />
       {/* A run on screen owns the page (2026-12-05): a mid-run Mock|Real switch must not pop the
