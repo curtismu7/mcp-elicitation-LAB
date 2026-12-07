@@ -71,6 +71,7 @@ export default function App() {
   const [resetKey, setResetKey] = useState(0);
   const [resetMsg, setResetMsg] = useState("");
   const [liveMsg, setLiveMsg] = useState("");
+  const [agentRunActive, setAgentRunActive] = useState(false);
   const [presenter, setPresenter] = useState(false);
   const [talkOpen, setTalkOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -89,15 +90,24 @@ export default function App() {
   // the switch IS the announcement (the badge + the new scenario list show it), so the lab marks the
   // new mode seen in the same sessionStorage the modal reads — the same thing "Got it" does. The
   // modal still introduces each mode the first time the page opens into it cold.
+  const refreshModePage = useCallback(() => {
+    setScenarioId(""); // an old-mode id is never a candidate while the new list is loading
+    return Promise.allSettled([getScenarios(), getDiagram()]).then(([s, d]) => {
+      if (s.status === "fulfilled") { setScenarios(s.value.scenarios); setScenarioId(s.value.scenarios[0]?.id ?? ""); }
+      else { setScenarios([]); setError("The scenario list could not be reloaded after the mode switch. Run is unavailable until it succeeds."); }
+      if (d.status === "fulfilled") setDiagram(d.value); else { setDiagram(null); setError("The diagram could not be reloaded after the mode switch."); }
+    });
+  }, []);
+  const acceptMode = useCallback((source) => {
+    setMode(source); setInfo((current) => ({ ...current, source, mode: source, realAvailable: true }));
+    setLiveMsg(""); setRun(null); setShown(0); setError(""); clearTimeout(timer.current);
+    return refreshModePage();
+  }, [refreshModePage]);
   const chooseMode = useCallback((v) => {
     if (v === mode) return;
-    try { sessionStorage.setItem("mel-mode-seen-" + v, "1"); } catch { /* blocked: the modal may re-show, which is fine */ }
-    postMode(v).then(() => {
-      setMode(v); setLiveMsg(""); setRun(null); setShown(0); setError(""); clearTimeout(timer.current);
-      getScenarios().then((s) => { setScenarios(s.scenarios); setScenarioId(s.scenarios[0]?.id ?? ""); }).catch(() => {});
-      getDiagram().then(setDiagram).catch(() => {});
-    }, (e) => setLiveMsg(e.message || LIVE_FALLBACK));
-  }, [mode]);
+    try { sessionStorage.setItem("mel-mode-seen-" + v, "1"); } catch { /* the modal may re-show */ }
+    postMode(v).then(() => acceptMode(v), (e) => setLiveMsg(e.message || LIVE_FALLBACK));
+  }, [mode, acceptMode]);
 
   const pickTheme = (next) => {
     try { if (next === "auto") localStorage.removeItem(THEME_KEY); else localStorage.setItem(THEME_KEY, next); } catch { /* not remembered */ }
@@ -239,14 +249,14 @@ export default function App() {
             {!presenter && <SpecPanel spec={spec} />}
           </>
         ) : (
-          <AgentRunTab resetKey={resetKey} />
+          <AgentRunTab resetKey={resetKey} modeChanged={acceptMode} runActive={setAgentRunActive} />
         )}
       </main>
       <TalkTrackDialog isOpen={talkOpen} onClose={() => setTalkOpen(false)} talk={talk ?? []} />
       {/* A run on screen owns the page (2026-12-05): a mid-run Mock|Real switch must not pop the
           full-screen modal over the demo. The mode still switches; the modal explains itself the
           next time the page opens with no run. `suppress` is the shared component's own escape hatch. */}
-      <ModeModal mode={mode} lines={{ mock: MOCK_LINE, real: REAL_LINE }} storageKey="mel-mode" />
+      <ModeModal mode={mode} lines={{ mock: MOCK_LINE, real: REAL_LINE }} storageKey="mel-mode" suppress={agentRunActive} />
       <HelpDialog isOpen={helpOpen} onClose={() => setHelpOpen(false)} sections={HELP_SECTIONS} docsUrl="https://github.com/curtismu7/mcp-elicitation-LAB#readme" />
 
     </div>

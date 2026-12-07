@@ -10,7 +10,7 @@
   "scripts": {
     "dev": "npm run dev -w server & npm run dev -w web",
     "start": "npm start -w server",
-    "test": "npm test -w server && npm test -w web && node --test scripts/*.test.mjs",
+    "test": "npm test -w server && npm test -w web && node --test scripts/*.test.mjs server/src/brand/airlineBrand.test.mjs",
     "build": "npm run build -w web",
     "doctor": "node scripts/doctor.mjs",
     "reset": "node scripts/reset.mjs",
