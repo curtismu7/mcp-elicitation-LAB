@@ -73,6 +73,7 @@ function mockApi() {
     if (clean === "/api/mode") return ok({ source: body?.source ?? "mock", realAvailable: true });
     if (clean === "/api/runs") {
       const r = queue.runs?.shift();
+      if (r instanceof Error) return { ok: false, status: 503, json: async () => ({ message: r.message }) };
       return r ? ok(r) : ok(DONE());
     }
     if (clean.startsWith("/api/runs/") && clean.endsWith("/respond")) {
@@ -366,6 +367,40 @@ describe("faithful MCP evidence", () => {
     expect(hopsOf(run).every((hop) => ["agent", "mcp", "page"].includes(hop.from) && ["agent", "mcp", "page"].includes(hop.to))).toBe(true);
     expect(hopsOf(run).every((hop) => !hop.fact.includes("{from}") && !hop.spec?.why?.includes("{from}"))).toBe(true);
     expect(hopsOf(run).filter((hop) => hop.narrative === "Response").at(-1).spec.why).toContain("The MCP server is the local responder; the MCP client is the local receiver");
+  });
+
+  it.each(["decline", "cancel"])("a leaky-URL %s uses the recorded MCP action, never PERMIT", (action) => {
+    const run = { ...DONE(`leaky-${action}`), outcome: `Client replied: ${action}. The URL carried a credential and a token.` };
+    run.transcript.find((m) => m.dir === "client→server" && m.kind === "response").json.result.action = action;
+    expect(outcomeOf(run)).toMatchObject({ outcome: "DENY", verdict: "deny" });
+    expect(hopsOf(run).at(-2).verdict).toBe("deny");
+    expect(hopsOf(run).at(-1).verdict).toBe("deny");
+  });
+
+  it.each([
+    ["outcome", (run) => { run.outcome = null; }],
+    ["terminal response", (run) => { run.outcome = ""; run.transcript = run.transcript.filter((m) => m.n !== 5); }],
+  ])("a completed run without its %s is an error, not an empty success", (_missing, damage) => {
+    const run = DONE(`malformed-${_missing}`);
+    damage(run);
+    expect(outcomeOf(run)).toMatchObject({ outcome: "ERROR", verdict: "error" });
+    expect(replyOf(run)).toMatchObject({ outcome: "ERROR", who: "Lab server" });
+    expect(hopsOf(run).at(-1)).toMatchObject({ title: "The answer", verdict: "error" });
+  });
+
+  it("a later transport failure clears the previous run's successful evidence", async () => {
+    queue.runs = [DONE("first"), new Error("Transport unavailable")];
+    mockApi();
+    render(<AgentRunTab />);
+    await type("Show my trip");
+    await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("Booked 4"));
+    expect(screen.getByTestId("evidence-column")).toHaveTextContent("Booked 4");
+    await type("Show my trip");
+    await waitFor(() => expect(screen.getAllByTestId("turn-answer-text").at(-1)).toHaveTextContent("Transport unavailable"));
+    expect(screen.getByTestId("verdict-banner")).toHaveTextContent("ERROR");
+    expect(screen.getByTestId("evidence-count")).toHaveTextContent("nothing run yet");
+    expect(screen.getByTestId("evidence-column")).not.toHaveTextContent("Booked 4");
+    expect(document.querySelectorAll(".sq-row")).toHaveLength(0);
   });
 });
 
