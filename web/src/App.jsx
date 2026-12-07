@@ -9,7 +9,8 @@ import Json from "./components/JsonPane.jsx";
 import { getDiagram, getInfo, getScenarios, getSpec, getTalkTrack, postMode, resetServer, respond, startRun } from "./api.js";
 import ShelfLink from "./components/ShelfLink.jsx";
 import VerifyMark from "./components/VerifyMark.jsx";
-import TopMenu, { applyFontSize } from "./top-menu/TopMenu.jsx";
+import { applyFontSize } from "./top-menu/TopMenu.jsx";
+import ShellBar from "./top-menu/ShellBar.jsx";
 import TalkTrackDialog from "./talk-track/TalkTrackDialog.jsx";
 import ModeModal from "./mode-modal/ModeModal.jsx";
 import AgentRunTab from "./AgentRunTab.jsx";
@@ -169,32 +170,25 @@ export default function App() {
 
   return (
     <div className={`app${presenter ? " app--presenter" : ""}`} data-testid="app">
-      <header className="shell-bar">
-        <span className="shell-brand">
-          <span className="shell-logo" aria-hidden="true">EL</span>
-          <h1>MCP Elicitation LAB</h1>
-          <span className="shell-badge" data-testid="mode" data-mode={mode} title={mode === "real" ? "Mode: real. A real SDK client and server exchange real MCP wire on loopback inside this lab." : "Mode: mock. The MCP server and client are in-process mocks."}>{mode === "real" ? "REAL" : "MOCK"}<span className="sr-only"> mode</span></span>
-        </span>
-        <nav className="shell-nav" aria-label="Views">
-          <a href="#agent" aria-current={tab === "agent" ? "page" : undefined}>Agent run</a>
-          <a href="#scenarios" aria-current={tab === "scenarios" ? "page" : undefined}>Scenarios</a>
-        </nav>
-        <TopMenu
-          mode={{ value: mode, onChange: chooseMode, realAvailable: info ? info.realAvailable : null, realHint: info?.realReason || LIVE_FALLBACK }}
-          theme={{ value: theme, onChange: pickTheme }}
-          fontSize={{ value: fontStep, onChange: setFontStep }}
-          present={{ active: presenter, onToggle: () => setPresenter((v) => !v), label: "Presenter (P)" }}
-          talkTrack={{ active: talkOpen, onToggle: () => setTalkOpen((v) => !v) }}
-          help={{ onClick: () => setHelpOpen(true), title: "What this lab is, and what is simulated" }}
-          version={LAB_VERSION}
-          onReset={onReset}
-        >
+      <ShellBar
+        brand={{ mark: "EL", name: "MCP Elicitation LAB" }}
+        nav={{ items: [{ id: "agent", label: "Agent run" }, { id: "scenarios", label: "Scenarios" }], current: tab }}
+        mode={{ value: mode, onChange: chooseMode, realAvailable: info ? info.realAvailable : null, realHint: info?.realReason || LIVE_FALLBACK }}
+        theme={{ value: theme, onChange: pickTheme }}
+        fontSize={{ value: fontStep, onChange: setFontStep }}
+        present={{ active: presenter, onToggle: () => setPresenter((v) => !v), label: "Presenter (P)" }}
+        talkTrack={{ active: talkOpen, onToggle: () => setTalkOpen((v) => !v) }}
+        help={{ onClick: () => setHelpOpen(true), title: "What this lab is, and what is simulated" }}
+        version={LAB_VERSION}
+        onReset={onReset}
+        extra={<>
           <ShelfLink headers={() => ({ "x-workspace": workspaceId() })} />
           <VerifyMark id="mcp-elicitation-lab" headers={() => ({ "x-workspace": workspaceId() })} />
-        </TopMenu>
-      </header>
+        </>}
+      />
 
       <main id="main">
+        <h1 className="sr-only">MCP Elicitation LAB: {tab === "agent" ? "Agent run" : "Scenarios"}</h1>
         {liveMsg && <p className="field-error" role="status" data-testid="live-refusal">{liveMsg}</p>}
         <p className="sr-only" role="status" aria-live="polite">{resetMsg}</p>
         {tab === "scenarios" ? (

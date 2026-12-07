@@ -107,7 +107,6 @@ describe("App", () => {
     render(<App />);
     await ready();
     expect(within(document.querySelector("header.shell-bar")).getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "true");
-    expect(within(document.querySelector("header.shell-bar")).getByTestId("mode")).toHaveTextContent("MOCK");
     const real = screen.getByTestId("mode-real");
     expect(real).toHaveAttribute("aria-disabled", "false"); // the in-process real wire needs no settings
   });
@@ -143,7 +142,7 @@ describe("App", () => {
     });
     fireEvent.click(screen.getByTestId("mode-real"));
     await waitFor(() => expect(calls.some(({ url, body }) => String(url).endsWith("/api/mode") && body?.source === "real")).toBe(true));
-    await waitFor(() => expect(screen.getByTestId("mode")).toHaveTextContent("REAL"));
+    await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"));
     await waitFor(() => expect(screen.getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "false"));
     // the switch is its own announcement: the badge and the real scenario list, not a modal over the page
     expect(screen.queryByTestId("mode-modal")).toBeNull();

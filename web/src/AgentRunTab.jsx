@@ -13,18 +13,27 @@ import { nowOf } from "./agent-run/nowLine.js";
 import { governanceOf } from "./agent-run/governance.js";
 import { Json } from "./components/JsonPane.jsx";
 import ClientDialog from "./ClientDialog.jsx";
-import { AIRLINE, findRetiredNames } from "./brand/airlineBrand.js";
-import { ACTORS } from "./evidence/lanes.js";
+import { AIRLINE } from "./brand/airlineBrand.js";
+import { enrichHop } from "./vendor/hopDetail.mjs";
 import { startRun, respond as apiRespond, resetServer, postMode, getInfo } from "./api.js";
 
 const REAL_SERVER = { name: "Example Concierge MCP (real SDK)", version: "0.1.0" };
+// Use the kit's existing lanes. The shared hop-detail names adapter supplies the
+// lab's actor names to teaching text; neither the registry nor pinned views change.
+const CLIENT = "agent";
+const SERVER = "mcp";
+const names = { [CLIENT]: { label: "MCP client", article: "the" }, [SERVER]: { label: "MCP server", article: "the" }, page: "person" };
 
-// Local additions to the kit's exported actor registry, not a modification of its pinned source.
-// Stable ids, with no Ping authority implied. Every view imports this same registry.
-Object.assign(ACTORS, {
-  "mcp-client": { label: "MCP client", initials: "CL", lane: "agent", role: "The lab's local MCP client, exchanging MCP messages with the local SDK server.", sees: "the MCP messages recorded in this run", never: "a Ping decision that did not run" },
-  "mcp-server": { label: "MCP server", initials: "SV", lane: "mcp", role: "The lab's local MCP SDK server. It sends the elicitation and receives the person's answer.", sees: "the MCP messages recorded in this run", never: "a Ping decision that did not run" },
-});
+// One outcome feeds the chat, response hop and answer hop. MCP's result.isError is a
+// tool failure; the real driver's human-refusal wording is a denial, not a policy PERMIT.
+export function outcomeOf(run) {
+  const text = String(run?.outcome ?? "");
+  const failed = run?.status === "failed" || /The call failed on the real wire/i.test(text);
+  const response = [...(run?.transcript ?? [])].reverse().find((m) => m.dir === "server→client" && ["response", "error"].includes(m.kind));
+  const isError = response?.kind === "error" || response?.json?.result?.isError === true;
+  const denied = !failed && /declined|refused|not connected|dead|chose (decline|cancel)|dismissed without a choice/i.test(text);
+  return { outcome: failed || (isError && !denied) ? "ERROR" : denied ? "DENY" : "PERMIT", verdict: failed || (isError && !denied) ? "error" : denied ? "deny" : "ok" };
+}
 
 // The three fleet prompts, worded for this lab's stories, mapped to the real scenarios.
 export const promptOf = (sc) => {
@@ -53,34 +62,39 @@ export function caseFor(text) {
 }
 
 // The reply is derived from the run (guide rule). The real run's own outcome text is the answer.
-const replyOf = (run) => {
-  if (!run) return null;
-  if (run.status === "failed") return { who: "Lab server", outcome: "ERROR", text: run.outcome || "The run failed. Nothing is claimed." };
-  if (run.outcome) {
-    const denied = /declined|refused|not connected|dead|chose (decline|cancel)/i.test(run.outcome);
-    return { who: "Agent", outcome: denied ? "DENY" : "PERMIT", text: run.outcome };
-  }
-  return null;
-};
+export function replyOf(run) {
+  if (!run?.outcome && run?.status !== "failed") return null;
+  const result = outcomeOf(run);
+  return { who: result.outcome === "ERROR" ? "Lab server" : "Agent", outcome: result.outcome, text: run.outcome || "The run failed. Nothing is claimed." };
+}
 
 // Hops for the evidence views, read from the run's transcript (what actually crossed the wire).
 export function hopsOf(run) {
   const hops = [];
+  const result = outcomeOf(run);
+  const lastResponse = [...(run.transcript ?? [])].reverse().find((m) => m.dir === "server→client" && ["response", "error"].includes(m.kind));
+  const catalog = { kinds: {
+    request: { title: "{From} sends {to} an MCP message", fact: "Local MCP SDK protocol exchange; no Ping gateway or policy decision ran.", spec: { none: true, why: "{From} is the local requester; {to} is the local receiver of this MCP protocol exchange.", failure: "The MCP exchange failed." } },
+    response: { title: "{From} answers {to}", fact: "Local MCP SDK protocol exchange; no Ping gateway or policy decision ran.", spec: { none: true, why: "{From} is the local responder; {to} is the local receiver. This is not a Ping policy decision.", failure: "The MCP response carries an error or refusal." } },
+  } };
   for (const m of run.transcript ?? []) {
     if (m.kind === "note" || m.dir === "person" || m.dir === "browser") continue;
-    const from = m.dir === "client→server" ? "mcp-client" : "mcp-server";
-    hops.push({
-      n: m.n, kind: m.method === "tools/call" ? "tool-call" : "agent-reply",
-      title: m.method ?? (m.kind === "response" ? "Response" : "Message"),
-      from, to: m.dir === "client→server" ? "mcp-server" : "mcp-client",
-      verdict: m.kind === "error" ? "error" : "ok", mock: run.source !== "real",
+    const from = m.dir === "client→server" ? CLIENT : SERVER;
+    const kind = m.kind === "error" || m.json?.result?.isError === true;
+    const terminal = m === lastResponse;
+    const verdict = m.dir === "server→client" && terminal && result.verdict !== "ok" ? result.verdict : kind ? "error" : "ok";
+    hops.push(enrichHop({
+      n: m.n, kind: ["response", "error"].includes(m.kind) ? "response" : "request",
+      label: m.method ?? (m.kind === "response" || m.kind === "error" ? "Response" : "Message"),
+      from, to: m.dir === "client→server" ? SERVER : CLIENT,
+      verdict, mock: run.source !== "real",
       request: { text: JSON.stringify(m.json ?? {}, null, 2) }, response: null,
       fact: "Local MCP SDK protocol exchange; no Ping gateway or policy decision ran.",
-    });
+    }, catalog, {}, { names }));
   }
   // This summary comes from the run record, not a response received over HTTP. Never invent
   // a transport status: refuse is an honest outcome too. The MCP response stays in its own hop.
-  if (run.outcome) hops.push({ n: hops.length + 1, kind: "agent-reply", title: "The answer", from: "agent", to: "person", verdict: /declined|refused|not connected/i.test(run.outcome) ? "deny" : "ok", mock: run.source !== "real", request: { text: `Run outcome: ${run.outcome}` }, response: null });
+  if (run.outcome) hops.push({ n: hops.length + 1, kind: "agent-reply", title: "The answer", label: "The answer", narrative: "The answer", from: CLIENT, to: "page", verdict: result.verdict, mock: run.source !== "real", request: { text: `Run outcome: ${run.outcome}` }, response: null, fact: `Run outcome: ${run.outcome}` });
   return hops;
 }
 
@@ -207,4 +221,4 @@ export default function AgentRunTab({ resetKey = 0, modeChanged = async () => {}
     />
   );
 }
-export { resetServer, REAL_SERVER, findRetiredNames };
+export { resetServer, REAL_SERVER };

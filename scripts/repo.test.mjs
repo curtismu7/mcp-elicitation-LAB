@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
-const SKIP = new Set(['node_modules', 'dist', '.git', 'package-lock.json', 'diagram-kit', 'top-menu', 'mode-modal', 'floating-dialog', 'help-dialog']); // the vendored components are pinned by their sha256 files, not re-scanned here
+const SKIP = new Set(['node_modules', 'dist', '.git', 'package-lock.json', 'agent-run', 'evidence', 'diagram-kit', 'top-menu', 'vendor', 'hop-detail', 'mode-modal', 'floating-dialog', 'help-dialog']); // byte-identical vendored sources and their canonical fixtures are covered by their sha256 pin checks, not this lab's identifier scanner
 // Every shipped text file, except the test files that hold the patterns they look for.
 function shipped(dir = root, out = []) {
   for (const name of fs.readdirSync(dir)) {
@@ -49,7 +49,7 @@ test('no EC key generation (it aborted on Node 20 in CI): P-256 keys are built f
 });
 
 test('no host in shipped text except .example / .invalid / loopback (and the two public spec page links, shown and never fetched); no foreign identifiers', () => {
-  const ALLOWED = new Set(['modelcontextprotocol.io', 'www.rfc-editor.org', 'docs.oasis-open.org', 'openid.net', 'a2a-protocol.org', 'www.w3.org', 'id.example', 'u', 'api.pingone.com', 'auth.pingone.com']); // the vendored kit cites the standards pages and the family's Ping hosts in its own fixtures (shown, never fetched); "u" is a userinfo canary in a hiding test
+  const ALLOWED = new Set(['modelcontextprotocol.io', 'www.rfc-editor.org', 'docs.oasis-open.org', 'openid.net', 'a2a-protocol.org', 'www.w3.org', 'id.example', 'u', 'api.pingone.com', 'auth.pingone.com', 'www.eclipse.org']); // the vendored kit cites the standards pages and the family's Ping hosts in its own fixtures (shown, never fetched); "u" is a userinfo canary in a hiding test
   const hits = [];
   for (const p of shipped()) {
     const t = fs.readFileSync(p, 'utf8');
