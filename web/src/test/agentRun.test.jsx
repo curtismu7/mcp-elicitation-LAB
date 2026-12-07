@@ -42,20 +42,20 @@ const PARKED = (id = "r1") => ({
     compliance: [{ level: "MUST", text: "Shows which server is asking." }] },
   transcript: [
     { n: 1, dir: "client→server", kind: "request", method: "initialize", json: { id: 0, method: "initialize" }, traceparent: "00-" + "a".repeat(32) + "-b".repeat(16) + "-01" },
-    { n: 3, dir: "client→server", kind: "request", method: "tools/call", json: { id: 1, method: "tools/call", params: {} }, traceparent: "00-" + "a".repeat(32) + "-b".repeat(16) + "-01" },
-    { n: 2, dir: "server→client", kind: "request", method: "elicitation/create", json: { id: 99, method: "elicitation/create", params: { mode: "form", message: "A few details" } }, traceparent: "00-" + "a".repeat(32) + "-b".repeat(16) + "-01" },
+    { n: 2, dir: "server→client", kind: "response", json: { id: 0, result: { protocolVersion: "2025-11-25" } }, traceparent: "00-" + "a".repeat(32) + "-b".repeat(16) + "-01" },
+    { n: 3, dir: "client→server", kind: "notification", method: "notifications/initialized", json: { method: "notifications/initialized" }, traceparent: "00-" + "a".repeat(32) + "-b".repeat(16) + "-01" },
+    { n: 4, dir: "client→server", kind: "request", method: "tools/call", json: { id: 1, method: "tools/call", params: {} }, traceparent: "00-" + "a".repeat(32) + "-b".repeat(16) + "-01" },
+    { n: 5, dir: "server→client", kind: "request", method: "elicitation/create", json: { id: 99, method: "elicitation/create", params: { mode: "form", message: "A few details" } }, traceparent: "00-" + "a".repeat(32) + "-b".repeat(16) + "-01" },
+    { n: 6, dir: "person", kind: "ui", json: { action: "accept" } },
   ],
   outcome: null,
 });
 const DONE = (id = "r2") => {
   const p = PARKED(id);
   return { ...p, id, status: "done", pending: null,
-    transcript: p.transcript.filter((m) => m.method === "initialize").concat([
-      { n: 3, dir: "server→client", kind: "response", method: "initialize", json: { id: 0, result: { protocolVersion: "2025-11-25" } }, traceparent: "00-" + "a".repeat(32) + "-b".repeat(16) + "-01" },
-      { n: 4, dir: "server→client", kind: "request", method: "elicitation/create", json: { id: 99, method: "elicitation/create", params: {} }, traceparent: "00-" + "a".repeat(32) + "-b".repeat(16) + "-01" },
-      { n: 5, dir: "client→server", kind: "response", json: { id: 99, result: { action: "accept", content: { partySize: 4 } } }, traceparent: "00-" + "a".repeat(32) + "-b".repeat(16) + "-01" },
-      { n: 6, dir: "client→server", kind: "request", method: "tools/call", json: { id: 1, method: "tools/call", params: {} }, traceparent: "00-" + "a".repeat(32) + "-b".repeat(16) + "-01" },
-      { n: 7, dir: "server→client", kind: "response", json: { id: 1, result: { content: [{ type: "text", text: "Booked 4 at Harbour Grill." }] } }, traceparent: "00-" + "a".repeat(32) + "-b".repeat(16) + "-01" }]),
+    transcript: [...p.transcript,
+      { n: 7, dir: "client→server", kind: "response", json: { id: 99, result: { action: "accept", content: { partySize: 4 } } }, traceparent: "00-" + "a".repeat(32) + "-b".repeat(16) + "-01" },
+      { n: 8, dir: "server→client", kind: "response", json: { id: 1, result: { content: [{ type: "text", text: "Booked 4 at Harbour Grill." }] } }, traceparent: "00-" + "a".repeat(32) + "-b".repeat(16) + "-01" }],
     outcome: "Booked 4 at Harbour Grill. Real SDK wire." };
 };
 
@@ -357,9 +357,9 @@ describe("faithful MCP evidence", () => {
     expect(rows.at(-2)).toBe(verdict);
     expect(rows.at(-1)).toBe(verdict);
     expect(rows).not.toContain("allow");
-    expect(rows.filter((value) => value === "ok")).toHaveLength(5);
+    expect(rows.filter((value) => value === "ok")).toHaveLength(hops.filter((hop) => hop.verdict === "ok").length);
     expect(new Set(hops.map((hop) => hop.n)).size).toBe(hops.length);
-    expect(hopsOf(run).filter((hop) => hop.narrative === "Response").map((hop) => hop.verdict)).toEqual(["ok", verdict]);
+    expect(hopsOf(run).filter((hop) => hop.narrative === "Response").map((hop) => hop.verdict)).toEqual(["ok", "ok", verdict]);
     unmountApp();
   });
 
@@ -368,7 +368,7 @@ describe("faithful MCP evidence", () => {
     run.outcome = "The server could not store the key.";
     run.transcript.at(-1).json = { id: 1, result: { isError: true, content: [{ type: "text", text: run.outcome }] } };
     expect(outcomeOf(run).outcome).toBe("ERROR");
-    expect(hopsOf(run).filter((hop) => ["Response", "The answer"].includes(hop.narrative)).map((hop) => hop.verdict)).toEqual(["ok", "error", "error"]);
+    expect(hopsOf(run).filter((hop) => ["Response", "The answer"].includes(hop.narrative)).map((hop) => hop.verdict)).toEqual(["ok", "ok", "error", "error"]);
     expect(hopsOf(run).every((hop) => ["agent", "mcp", "page"].includes(hop.from) && ["agent", "mcp", "page"].includes(hop.to))).toBe(true);
     expect(hopsOf(run).every((hop) => !hop.fact.includes("{from}") && !hop.spec?.why?.includes("{from}"))).toBe(true);
     expect(hopsOf(run).filter((hop) => hop.narrative === "Response").at(-1).spec.why).toContain("The MCP server is the local responder; the MCP client is the local receiver");
@@ -384,8 +384,8 @@ describe("faithful MCP evidence", () => {
 
   it.each([
     ["outcome", (run) => { run.outcome = null; }],
-    ["terminal response", (run) => { run.outcome = ""; run.transcript = run.transcript.filter((m) => m.n !== 7); }],
-    ["initialization response only", (run) => { run.transcript = run.transcript.filter((m) => m.n < 4); }],
+    ["terminal response", (run) => { run.transcript = run.transcript.filter((m) => m.n !== 8); }],
+    ["initialization response only", (run) => { run.transcript = run.transcript.filter((m) => m.n < 5); }],
     ["malformed response payload", (run) => { run.transcript.at(-1).json = { jsonrpc: "2.0", id: 1 }; }],
     ["mis-correlated response ID", (run) => { run.transcript.at(-1).json.id = 2; }],
   ])("a completed run with a missing or malformed %s is an error, not an empty success", (_missing, damage) => {
@@ -393,7 +393,9 @@ describe("faithful MCP evidence", () => {
     damage(run);
     expect(outcomeOf(run)).toMatchObject({ outcome: "ERROR", verdict: "error" });
     expect(replyOf(run)).toMatchObject({ outcome: "ERROR", who: "Lab server" });
-    expect(hopsOf(run).at(-1)).toMatchObject({ title: "The answer", verdict: "error" });
+    const hops = hopsOf(run);
+    expect(hops.at(-1)).toMatchObject({ title: "The answer", verdict: "error" });
+    expect(hops.find((hop) => hop.n === 8)?.verdict ?? "error").toBe("error");
   });
 
   it("a failed elicitation response clears the parked run's successful-looking evidence", async () => {
@@ -419,6 +421,21 @@ describe("faithful MCP evidence", () => {
     expect(hops.at(-1).title).toBe("The answer");
     expect(new Set(hops.map((hop) => hop.n)).size).toBe(hops.length);
     expect(hops.at(-1).n).toBeGreaterThan(Math.max(...run.transcript.map((m) => m.n)));
+  });
+
+  it("labels every Real SDK hop as real in the Run Record", () => {
+    const hops = hopsOf(DONE("provenance"));
+    expect(hops.length).toBeGreaterThan(0);
+    expect(hops.every((hop) => hop.source === "real" && hop.mock === false)).toBe(true);
+  });
+
+  it("redacts URL userinfo in saved run evidence as well as on screen", () => {
+    const run = DONE("leaky-url");
+    run.transcript.at(-1).json.result.content[0].text = "URL: https://alice:hunter2@mcp.example/files?access_token=eyJ.mock.token";
+    const hops = hopsOf(run);
+    const text = JSON.stringify(hops);
+    expect(text).not.toContain("hunter2");
+    expect(text).toContain("alice:<hidden>@mcp.example");
   });
 
   it("a later transport failure clears the previous run's successful evidence", async () => {

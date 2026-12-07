@@ -15,6 +15,7 @@ import { Json } from "./components/JsonPane.jsx";
 import ClientDialog from "./ClientDialog.jsx";
 import { AIRLINE } from "./brand/airlineBrand.js";
 import { enrichHop } from "./vendor/hopDetail.mjs";
+import { recordedDetail } from "./evidence/calls.js";
 import { startRun, respond as apiRespond, resetServer, postMode, getInfo } from "./api.js";
 
 const REAL_SERVER = { name: "Example Concierge MCP (real SDK)", version: "0.1.0" };
@@ -86,7 +87,7 @@ export function replyOf(run) {
 export function hopsOf(run) {
   const hops = [];
   const result = outcomeOf(run);
-  const lastResponse = toolOutcomeOf(run).response;
+  const tool = toolOutcomeOf(run);
   const catalog = { kinds: {
     request: { title: "{From} sends {to} an MCP message", fact: "Local MCP SDK protocol exchange; no Ping gateway or policy decision ran.", spec: { none: true, why: "{From} is the local requester; {to} is the local receiver of this MCP protocol exchange.", failure: "The MCP exchange failed." } },
     response: { title: "{From} answers {to}", fact: "Local MCP SDK protocol exchange; no Ping gateway or policy decision ran.", spec: { none: true, why: "{From} is the local responder; {to} is the local receiver. This is not a Ping policy decision.", failure: "The MCP response carries an error or refusal." } },
@@ -95,21 +96,23 @@ export function hopsOf(run) {
     if (m.kind === "note" || m.dir === "person" || m.dir === "browser") continue;
     const from = m.dir === "client→server" ? CLIENT : SERVER;
     const kind = m.kind === "error" || m.json?.result?.isError === true;
-    const terminal = m === lastResponse;
+    const terminal = m === tool.response || (tool.response == null && m.dir === "server→client" && ["response", "error"].includes(m.kind));
     const verdict = m.dir === "server→client" && terminal && result.verdict !== "ok" ? result.verdict : kind ? "error" : "ok";
     hops.push(enrichHop({
       n: m.n, kind: ["response", "error"].includes(m.kind) ? "response" : "request",
       label: m.method ?? (m.kind === "response" || m.kind === "error" ? "Response" : "Message"),
       from, to: m.dir === "client→server" ? SERVER : CLIENT,
-      verdict, mock: run.source !== "real",
-      request: { text: JSON.stringify(m.json ?? {}, null, 2) }, response: null,
+      verdict, mock: run.source !== "real", source: run.source,
+      // The shared detail redactor also masks URL userinfo in text; keep saved hops identical to
+      // what the on-screen form safely lets a presenter copy, rather than exposing it on export.
+      request: { text: recordedDetail(JSON.stringify(m.json ?? {}, null, 2)) }, response: null,
       fact: "Local MCP SDK protocol exchange; no Ping gateway or policy decision ran.",
     }, catalog, {}, { names }));
   }
   // This summary comes from the run record, not a response received over HTTP. Never invent
   // a transport status: refuse is an honest outcome too. The MCP response stays in its own hop.
   const reply = replyOf(run);
-  if (reply) hops.push({ n: Math.max(0, ...(run.transcript ?? []).map((m) => Number.isFinite(m.n) ? m.n : 0)) + 1, kind: "agent-reply", title: "The answer", label: "The answer", narrative: "The answer", from: CLIENT, to: "page", verdict: result.verdict, mock: run.source !== "real", request: { text: `Run outcome: ${reply.text}` }, response: null, fact: `Run outcome: ${reply.text}` });
+  if (reply) hops.push({ n: Math.max(0, ...(run.transcript ?? []).map((m) => Number.isFinite(m.n) ? m.n : 0)) + 1, kind: "agent-reply", title: "The answer", label: "The answer", narrative: "The answer", from: CLIENT, to: "page", verdict: result.verdict, mock: run.source !== "real", source: run.source, request: { text: `Run outcome: ${reply.text}` }, response: null, fact: `Run outcome: ${reply.text}` });
   return hops;
 }
 
