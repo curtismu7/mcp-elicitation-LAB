@@ -14,7 +14,7 @@ import { governanceOf } from "./agent-run/governance.js";
 import { Json } from "./components/JsonPane.jsx";
 import ClientDialog from "./ClientDialog.jsx";
 import { AIRLINE } from "./brand/airlineBrand.js";
-import { enrichHop } from "./vendor/hopDetail.mjs";
+import { enrichHop, redact } from "./vendor/hopDetail.mjs";
 import { recordedDetail } from "./evidence/calls.js";
 import { startRun, respond as apiRespond, resetServer, postMode, getInfo } from "./api.js";
 
@@ -25,18 +25,20 @@ const CLIENT = "agent";
 const SERVER = "mcp";
 const names = { [CLIENT]: { label: "MCP client", article: "the" }, [SERVER]: { label: "MCP server", article: "the" }, page: "person" };
 
-// One outcome feeds the chat, response hop and answer hop. The recorded elicitation action,
-// not prose, decides a person's refusal. Only the tools/call's own well-formed response can
-// complete it: an initialize response, another request ID or a bare JSON-RPC envelope cannot.
+// One outcome feeds the chat, the refusal/failure's resulting response hop and the answer hop.
+// Earlier valid setup exchanges stay ok (done/Sent), not retroactively denied. The recorded
+// elicitation action, not prose, decides a person's refusal. Only the tools/call's own well-formed
+// response can complete it: an initialize response, another request ID or a bare envelope cannot.
 const toolOutcomeOf = (run) => {
   const call = (run?.transcript ?? []).findLast((m) => m.dir === "client→server" && m.method === "tools/call" && ["string", "number"].includes(typeof m.json?.id));
   if (!call) return { failed: true, response: null };
-  const response = (run?.transcript ?? []).find((m) => m.n > call.n && m.dir === "server→client" && ["response", "error"].includes(m.kind) && m.json?.id === call.json.id);
+  const candidate = (run?.transcript ?? []).find((m) => m.n > call.n && m.dir === "server→client" && ["response", "error"].includes(m.kind) && m.json?.id === call.json.id);
+  const response = candidate;
   const shape = ["response", "error"].includes(response?.kind) && (
     (response.kind === "error" && response.json?.error != null && !Object.hasOwn(response.json, "result"))
     || (response.kind === "response" && response.json?.result != null && typeof response.json.result === "object" && !Array.isArray(response.json.result) && !Object.hasOwn(response.json, "error"))
   );
-  return { failed: !shape, response: shape ? response : null };
+  return { failed: !shape, response: shape ? response : null, candidate };
 };
 export function outcomeOf(run) {
   const text = String(run?.outcome ?? "");
@@ -80,7 +82,11 @@ export function caseFor(text) {
 export function replyOf(run) {
   if (!run?.outcome && !["done", "failed"].includes(run?.status)) return null;
   const result = outcomeOf(run);
-  return { who: result.outcome === "ERROR" ? "Lab server" : "Agent", outcome: result.outcome, text: run.outcome || "The run failed. Nothing is claimed." };
+  const raw = run.outcome || "The run failed. Nothing is claimed.";
+  // One safe reply feeds chat, the answer hop and exported turns: protocol-only masking is not
+  // enough when the tool outcome echoes a URL or token.
+  const text = recordedDetail(redact(raw, "", run.source === "real" ? "redact" : "raw"));
+  return { who: result.outcome === "ERROR" ? "Lab server" : "Agent", outcome: result.outcome, text };
 }
 
 // Hops for the evidence views, read from the run's transcript (what actually crossed the wire).
@@ -88,6 +94,8 @@ export function hopsOf(run) {
   const hops = [];
   const result = outcomeOf(run);
   const tool = toolOutcomeOf(run);
+  const toolCallN = (run?.transcript ?? []).findLast((candidate) => candidate.dir === "client→server" && candidate.method === "tools/call")?.n;
+  const terminalFallback = (run?.transcript ?? []).findLast((m) => m.dir === "server→client" && ["response", "error"].includes(m.kind) && m.n > (toolCallN ?? -Infinity));
   const catalog = { kinds: {
     request: { title: "{From} sends {to} an MCP message", fact: "Local MCP SDK protocol exchange; no Ping gateway or policy decision ran.", spec: { none: true, why: "{From} is the local requester; {to} is the local receiver of this MCP protocol exchange.", failure: "The MCP exchange failed." } },
     response: { title: "{From} answers {to}", fact: "Local MCP SDK protocol exchange; no Ping gateway or policy decision ran.", spec: { none: true, why: "{From} is the local responder; {to} is the local receiver. This is not a Ping policy decision.", failure: "The MCP response carries an error or refusal." } },
@@ -96,8 +104,10 @@ export function hopsOf(run) {
     if (m.kind === "note" || m.dir === "person" || m.dir === "browser") continue;
     const from = m.dir === "client→server" ? CLIENT : SERVER;
     const kind = m.kind === "error" || m.json?.result?.isError === true;
-    const terminal = m === tool.response || (tool.response == null && m.dir === "server→client" && ["response", "error"].includes(m.kind));
-    const verdict = m.dir === "server→client" && terminal && result.verdict !== "ok" ? result.verdict : kind ? "error" : "ok";
+    const terminal = m === tool.candidate;
+    const terminalMissing = tool.candidate == null && m === terminalFallback;
+    const refusal = m.dir === "client→server" && m.kind === "response" && ["decline", "cancel"].includes(m.json?.result?.action) && result.verdict === "deny";
+    const verdict = (m.dir === "server→client" && (terminal || terminalMissing) && result.verdict !== "ok") || refusal || kind ? result.verdict : "ok";
     hops.push(enrichHop({
       n: m.n, kind: ["response", "error"].includes(m.kind) ? "response" : "request",
       label: m.method ?? (m.kind === "response" || m.kind === "error" ? "Response" : "Message"),

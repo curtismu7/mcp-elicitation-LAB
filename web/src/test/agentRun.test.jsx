@@ -9,6 +9,7 @@ import ActorCard from "../evidence/ActorCard.jsx";
 import SequenceView from "../evidence/SequenceView.jsx";
 import { AIRLINE } from "../brand/airlineBrand.js";
 import { postMode } from "../api.js";
+import { runToJson } from "../agent-run/runFile.js";
 
 vi.mock("../api.js", async (importOriginal) => {
   const actual = await importOriginal();
@@ -333,6 +334,13 @@ describe("faithful MCP evidence", () => {
     queue.runs = [PARKED(_name)];
     queue.scenarios = REAL_SCEN;
     const run = { ...DONE(_name), outcome };
+    if (["decline", "cancel"].includes(_name)) {
+      run.transcript.find((m) => m.dir === "person").json.action = _name;
+      run.transcript.find((m) => m.dir === "client→server" && m.kind === "response").json.result.action = _name;
+    } else {
+      // An immediate wire failure never recorded the person's acceptance or an accept reply.
+      run.transcript = run.transcript.filter((m) => ![6, 7].includes(m.n));
+    }
     run.transcript[run.transcript.length - 1] = { ...run.transcript.at(-1), kind: response.error ? "error" : "response", json: { id: 1, ...response } };
     queue.respond = [run];
     mockApi();
@@ -357,9 +365,14 @@ describe("faithful MCP evidence", () => {
     expect(rows.at(-2)).toBe(verdict);
     expect(rows.at(-1)).toBe(verdict);
     expect(rows).not.toContain("allow");
-    expect(rows.filter((value) => value === "ok")).toHaveLength(hops.filter((hop) => hop.verdict === "ok").length);
+    // ok means this earlier setup exchange completed (done/Sent), not an overall permit.
+    // Only the recorded refusal/failure, its completion and the answer inherit the run outcome.
+    const expected = _name === "wire failure"
+      ? [[1, "ok"], [2, "ok"], [3, "ok"], [4, "ok"], [5, "ok"], [8, "error"], [9, "error"]]
+      : [[1, "ok"], [2, "ok"], [3, "ok"], [4, "ok"], [5, "ok"], [7, verdict], [8, verdict], [9, verdict]];
+    expect(hops.map((hop) => [hop.n, hop.verdict])).toEqual(expected);
     expect(new Set(hops.map((hop) => hop.n)).size).toBe(hops.length);
-    expect(hopsOf(run).filter((hop) => hop.narrative === "Response").map((hop) => hop.verdict)).toEqual(["ok", "ok", verdict]);
+    expect(hops.filter((hop) => hop.narrative === "Response").map((hop) => hop.verdict)).toEqual(_name === "wire failure" ? ["ok", "error"] : ["ok", "deny", "deny"]);
     unmountApp();
   });
 
@@ -396,6 +409,18 @@ describe("faithful MCP evidence", () => {
     const hops = hopsOf(run);
     expect(hops.at(-1)).toMatchObject({ title: "The answer", verdict: "error" });
     expect(hops.find((hop) => hop.n === 8)?.verdict ?? "error").toBe("error");
+    expect(hops.find((hop) => hop.n === 2)).toMatchObject({ verdict: "ok" });
+  });
+
+  it("a completed run without a tool call does not blame its earlier setup response", () => {
+    const run = DONE("no-tool-call");
+    run.transcript = run.transcript.filter((m) => m.n < 5);
+    run.outcome = "No tool result can be claimed without a call.";
+    const hops = hopsOf(run);
+    expect(outcomeOf(run).verdict).toBe("error");
+    expect(hops.find((hop) => hop.n === 2).verdict).toBe("ok");
+    expect(hops.every((hop) => hop.n !== 4 || hop.verdict === "ok")).toBe(true);
+    expect(hops.at(-1)).toMatchObject({ title: "The answer", verdict: "error" });
   });
 
   it("a failed elicitation response clears the parked run's successful-looking evidence", async () => {
@@ -431,11 +456,15 @@ describe("faithful MCP evidence", () => {
 
   it("redacts URL userinfo in saved run evidence as well as on screen", () => {
     const run = DONE("leaky-url");
-    run.transcript.at(-1).json.result.content[0].text = "URL: https://alice:hunter2@mcp.example/files?access_token=eyJ.mock.token";
+    const secret = "https://alice:hunter2@mcp.example/files?access_token=eyJ.mock.token";
+    run.transcript.at(-1).json.result.content[0].text = `URL: ${secret}`;
+    run.outcome = `The tool returned ${secret}`;
     const hops = hopsOf(run);
-    const text = JSON.stringify(hops);
-    expect(text).not.toContain("hunter2");
-    expect(text).toContain("alice:<hidden>@mcp.example");
+    const saved = runToJson({ hops, turns: [replyOf(run)] });
+    expect(saved).not.toContain("hunter2");
+    expect(saved).toContain("alice:<hidden>@mcp.example");
+    expect(saved).not.toContain("eyJ.mock.token");
+    expect(JSON.stringify(hops)).toContain("alice:<hidden>@mcp.example");
   });
 
   it("a later transport failure clears the previous run's successful evidence", async () => {
