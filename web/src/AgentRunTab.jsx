@@ -13,9 +13,18 @@ import { nowOf } from "./agent-run/nowLine.js";
 import { governanceOf } from "./agent-run/governance.js";
 import { Json } from "./components/JsonPane.jsx";
 import ClientDialog from "./ClientDialog.jsx";
+import { AIRLINE, findRetiredNames } from "./brand/airlineBrand.js";
+import { ACTORS } from "./evidence/lanes.js";
 import { startRun, respond as apiRespond, resetServer, postMode, getInfo } from "./api.js";
 
 const REAL_SERVER = { name: "Example Concierge MCP (real SDK)", version: "0.1.0" };
+
+// Local additions to the kit's exported actor registry, not a modification of its pinned source.
+// Stable ids, with no Ping authority implied. Every view imports this same registry.
+Object.assign(ACTORS, {
+  "mcp-client": { label: "MCP client", initials: "CL", lane: "agent", role: "The lab's local MCP client, exchanging MCP messages with the local SDK server.", sees: "the MCP messages recorded in this run", never: "a Ping decision that did not run" },
+  "mcp-server": { label: "MCP server", initials: "SV", lane: "mcp", role: "The lab's local MCP SDK server. It sends the elicitation and receives the person's answer.", sees: "the MCP messages recorded in this run", never: "a Ping decision that did not run" },
+});
 
 // The three fleet prompts, worded for this lab's stories, mapped to the real scenarios.
 export const promptOf = (sc) => {
@@ -55,24 +64,27 @@ const replyOf = (run) => {
 };
 
 // Hops for the evidence views, read from the run's transcript (what actually crossed the wire).
-function hopsOf(run) {
+export function hopsOf(run) {
   const hops = [];
   for (const m of run.transcript ?? []) {
     if (m.kind === "note" || m.dir === "person" || m.dir === "browser") continue;
+    const from = m.dir === "client→server" ? "mcp-client" : "mcp-server";
     hops.push({
-      n: m.n, kind: m.method === "elicitation/create" ? "agent-reply" : m.method === "tools/call" ? "tool-dispatched" : m.dir === "client→server" ? "policy-check" : "agent-reply",
+      n: m.n, kind: m.method === "tools/call" ? "tool-call" : "agent-reply",
       title: m.method ?? (m.kind === "response" ? "Response" : "Message"),
-      from: m.dir === "client→server" ? "person" : "agent",
-      to: m.dir === "client→server" ? "agent" : "person",
-      verdict: m.kind === "error" ? "deny" : "ok", mock: run.source !== "real",
-      request: m.json ?? null, response: null,
+      from, to: m.dir === "client→server" ? "mcp-server" : "mcp-client",
+      verdict: m.kind === "error" ? "error" : "ok", mock: run.source !== "real",
+      request: { text: JSON.stringify(m.json ?? {}, null, 2) }, response: null,
+      fact: "Local MCP SDK protocol exchange; no Ping gateway or policy decision ran.",
     });
   }
-  if (run.outcome) hops.push({ n: hops.length + 1, kind: "agent-reply", title: "The answer", from: "agent", to: "person", verdict: /declined|refused|not connected/i.test(run.outcome) ? "deny" : "ok", mock: run.source !== "real", request: null, response: { status: 200, body: { text: run.outcome } } });
+  // This summary comes from the run record, not a response received over HTTP. Never invent
+  // a transport status: refuse is an honest outcome too. The MCP response stays in its own hop.
+  if (run.outcome) hops.push({ n: hops.length + 1, kind: "agent-reply", title: "The answer", from: "agent", to: "person", verdict: /declined|refused|not connected/i.test(run.outcome) ? "deny" : "ok", mock: run.source !== "real", request: { text: `Run outcome: ${run.outcome}` }, response: null });
   return hops;
 }
 
-export default function AgentRunTab({ resetKey = 0 }) {
+export default function AgentRunTab({ resetKey = 0, modeChanged = async () => {}, runActive = () => {} }) {
   const [turns, setTurns] = useState([]);
   const [run, setRun] = useState(null);
   const [selected, setSelected] = useState(null);
@@ -87,7 +99,7 @@ export default function AgentRunTab({ resetKey = 0 }) {
   }, [resetKey]);
 
   const cast = useMemo(() => ({
-    brand: "AirGuard Airlines",
+    brand: AIRLINE.name,
     agent: "passenger-chat-agent",
     person: "Emma Hartley",
   }), []);
@@ -97,7 +109,15 @@ export default function AgentRunTab({ resetKey = 0 }) {
   // elicitation in the chat.
   const ensureReal = async () => {
     const info = await getInfo();
-    if (info?.source !== "real") await postMode("real");
+    if (info?.source !== "real") {
+      // The prompt is already visibly working, so the modal is suppressed before writing the
+      // optional remembered flag and before the mode changes, even with blocked storage.
+      runActive(true);
+      const reply = await postMode("real");
+      try { sessionStorage.setItem("mel-mode-seen-real", "1"); } catch { /* suppress still protects the run */ }
+      // The scenario id, scenario list and diagram all move to Real after the successful reply.
+      await modeChanged(reply.source);
+    }
   };
   const say = async (text) => {
     const id = Date.now();
@@ -132,7 +152,9 @@ export default function AgentRunTab({ resetKey = 0 }) {
       const r = await apiRespond(run.id, action, content);
       setRun(r);
       const rep = replyOf(r);
-      setTurns((t) => t.map((x) => (x.runId === r.id ? { ...x, working: false, who: rep?.who ?? "Agent", outcome: rep?.outcome ?? null, text: rep?.text ?? r.outcome ?? "", governance: governanceOf(hopsOf(r)), status: r.status } : x)));
+      // A schema error can park the SAME run again with no outcome. Keep its turn working and
+      // the corrected form in the chat: there is no agent answer to display yet.
+      setTurns((t) => t.map((x) => (x.runId === r.id ? { ...x, working: !rep, ...(rep ? { who: rep.who, outcome: rep.outcome, text: rep.text, governance: governanceOf(hopsOf(r)), status: r.status } : {}) } : x)));
     } catch (e) {
       setTurns((t) => t.map((x) => (x.runId === run.id ? { ...x, working: false, who: "Lab server", outcome: "ERROR", text: `The answer did not reach the lab: ${e.message}` } : x)));
     }
@@ -144,6 +166,9 @@ export default function AgentRunTab({ resetKey = 0 }) {
   const last = turns[turns.length - 1];
   const lastReply = last && !last.working ? last : null;
   const working = Boolean(last?.working) || live.playing || busy;
+  // While the Agent's run is on screen it owns the page, including its acknowledgement. This is
+  // the pinned modal's public suppress API and also works when sessionStorage is unavailable.
+  useEffect(() => { runActive(Boolean(run) || Boolean(last?.working) || busy); return () => runActive(false); }, [run, last, busy, runActive]);
   const hops = run ? hopsOf(run) : [];
 
   const chips = [
@@ -174,6 +199,7 @@ export default function AgentRunTab({ resetKey = 0 }) {
         composer={{ kind: "chat", onSubmit: say, running: working, maxLength: 400, placeholder: "Type what the passenger would say" }}
       />}
       evidence={<EvidenceColumn
+        views={["sequence", "reel", "topology", "tokens", "flow"]}
         hops={hops} shown={live.shown} started={live.revealed > 0} selected={selected} onSelect={setSelected} onCloseDetail={() => setSelected(null)}
         working={live.playing} JsonView={Json} onReplay={live.replay} saveTurns={turns.slice(-1)} runKey={run?.id ?? ""}
         decision={lastReply && lastReply.outcome ? { outcome: lastReply.outcome, text: lastReply.text } : null}
@@ -181,4 +207,4 @@ export default function AgentRunTab({ resetKey = 0 }) {
     />
   );
 }
-export { resetServer, REAL_SERVER };
+export { resetServer, REAL_SERVER, findRetiredNames };

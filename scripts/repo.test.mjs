@@ -13,7 +13,8 @@ function shipped(dir = root, out = []) {
     if (SKIP.has(name)) continue;
     const p = path.join(dir, name);
     if (fs.statSync(p).isDirectory()) shipped(p, out);
-    else if (/\.(m?js|jsx|json|md|ya?ml|css|html)$/.test(name) && !/(^|\/)(repo|compose|pack|reset|talk-track)\.test\.mjs$/.test(p) && !/standalone-ui\.css$/.test(p) && !/content-pack\.schema\.json$/.test(p)) out.push(p);
+    // The shared brand test contains detector fixtures and is covered byte-for-byte by brand.test.mjs.
+    else if (/\.(m?js|jsx|json|md|ya?ml|css|html)$/.test(name) && !/(^|\/)(repo|compose|pack|reset|talk-track)\.test\.mjs$/.test(p) && !['server/src/brand/airlineBrand.test.mjs', 'web/src/brand/airlineBrand.test.mjs'].includes(path.relative(root, p).split(path.sep).join('/')) && !/standalone-ui\.css$/.test(p) && !/content-pack\.schema\.json$/.test(p)) out.push(p);
   }
   return out;
 }
