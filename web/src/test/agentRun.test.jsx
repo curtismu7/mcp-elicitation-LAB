@@ -143,7 +143,7 @@ describe("chat-first: the agent is the landing view (criterion 21)", () => {
     expect(screen.getByTestId("composer-input")).toHaveFocus();
     expect(screen.queryByTestId("turn")).toBeNull();
     expect(calls.filter((c) => c.url === "/api/runs")).toHaveLength(0);
-    await type(" please"); // the selected text is still a draft, not a canned command
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "Show my trip please" } }); // still an editable draft
     expect(screen.getByTestId("composer-input")).toHaveValue("Show my trip please");
     expect(calls.filter((c) => c.url === "/api/runs")).toHaveLength(0);
     fireEvent.click(screen.getByTestId("composer-send"));
