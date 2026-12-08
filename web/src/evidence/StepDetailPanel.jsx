@@ -1,16 +1,17 @@
 import { useState } from "react";
 import CallLine from "./CallLine";
-import { callOf, recordedDetail } from "./calls";
+import { callOf, isApiCall, recordedDetail } from "./calls";
 import { Tag } from "./Tag";
-import { actorOf, readPref, STAGE_STATE, txt, verdictState, verdictWord, withSkipped, writePref, readsReal } from "./lanes";
+import { actorOf, labPrefKey, readPref, STAGE_STATE, txt, verdictState, verdictWord, withSkipped, writePref, readsReal } from "./lanes";
 import { Json, DecodedTokens } from "../components/JsonPane.jsx";
 import "./evidence.css";
 
 // One hop's full detail, ported from AI-DEMO2's StepDetailPanel and ordered claim before evidence: what happened, the
 // gateway filter chain, the decision, what changed, then the raw (already redacted) request and response. The RFC
 // column (why, what the specification requires, the common failure) is behind the "RFC info" toggle, remembered.
-const RFC_KEY = "cal.ev.rfcInfo";
-const ZOOM_KEY = "cal.ev.sdp.zoom";
+// remembered per lab (criterion 26): labPrefKey adds the lab's id
+const RFC = "cal.ev.rfcInfo";
+const ZOOM = "cal.ev.sdp.zoom";
 const Z_MIN = 80, Z_MAX = 160, Z_STEP = 10, Z_DEFAULT = 120;
 const NOISE = new Set(["iat", "nbf", "exp", "jti"]);
 
@@ -71,7 +72,37 @@ function RfcColumn({ spec }) {
   );
 }
 
-export default function StepDetailPanel({ hops = [], selected = null, onSelect, onClose, hot = HOP_HOT, JsonView = Json, onFullScreen, fullScreen = false, fullScreenRef }) {
+// Key facts (kit round 5, owner 2026-12-07, option A; the round-4 lab slot is gone): who answered the step's call and who decided, read
+// only from the hop's data, in the words aeroguard-agent-governance-LAB uses. A fact the hop does not carry is not shown.
+const named = (v) => (typeof v === "string" && v.trim() ? v.trim() : null);
+// Answered by: the server's own answeredBy first; else the actor that answered: an answer hop's sender, or the receiver of a call whose
+// response is recorded or that a later hop answers. A hop that did not run, or whose call failed, was answered by nobody (aeroguard's rule), even with a stale answeredBy.
+function answeredByOf(h, hops, real) {
+  if (h.verdict === "skip" || h.source === "not-run" || h.verdict === "error") return null;
+  const own = named(h.answeredBy);
+  if (own) return own;
+  if (h.from === h.to) return null;
+  // An answer (answers: n, even one that records its own request, or a reverse hop callOf pairs) was sent by the actor that answered.
+  const call = callOf(h, hops);
+  if (h.answers != null || call.kind === "answer") return actorOf(h.from, real).label;
+  // A call is answered once its own response is recorded, or once a later hop in the run answers it: its receiver answered.
+  if (call.kind !== "recorded" || !isApiCall(call.request)) return null;
+  const answeredLater = hops.some((x) => x && x !== h && callOf(x, hops).hop === h && callOf(x, hops).kind === "answer");
+  return recorded(h.response) || answeredLater ? actorOf(h.to, real).label : null;
+}
+
+function KeyFacts({ answered, decided }) {
+  if (!answered && !decided) return null;
+  return (
+    <dl className="ev-kv sdp__facts" aria-label="Key facts of this step" data-testid="sdp-facts">
+      {answered && <div className="ev-kv__row" data-testid="sdp-fact-answered"><dt>Answered by:</dt><dd>{txt(answered)}</dd></div>}
+      {decided && <div className="ev-kv__row" data-testid="sdp-fact-decided"><dt>Decided by:</dt><dd>{txt(decided)}</dd></div>}
+    </dl>
+  );
+}
+
+export default function StepDetailPanel({ hops = [], selected = null, onSelect, onClose, hot = HOP_HOT, JsonView = Json, onFullScreen, fullScreen = false, fullScreenRef, labId }) {
+  const RFC_KEY = labPrefKey(RFC, labId), ZOOM_KEY = labPrefKey(ZOOM, labId);
   const [rfc, setRfc] = useState(() => readPref(RFC_KEY, (v) => v === "1" || v === "0", "1") === "1");
   const [zoom, setZoom] = useState(() => Number(readPref(ZOOM_KEY, (v) => { const n = Number(v); return n >= Z_MIN && n <= Z_MAX; }, Z_DEFAULT)));
   const toggleRfc = () => setRfc((on) => { writePref(RFC_KEY, on ? "0" : "1"); return !on; });
@@ -91,12 +122,19 @@ export default function StepDetailPanel({ hops = [], selected = null, onSelect, 
   const diff = h.claimDiff && (h.claimDiff.before || h.claimDiff.after) ? h.claimDiff : null;
   const changed = Boolean(diff) || kv.length > 0;
   const d = h.decision;
+  const answered = answeredByOf(h, hops, real), decided = named(d?.by);
+  // Each JWT is decoded once, under the pane that shows its raw value (the same redacted value the pane shows).
+  const call = callOf(h, hops);
+  const request = recorded(h.request) ? recordedDetail(h.request) : call.answer ? recordedDetail(call.hop.request) : null;
+  const response = recorded(h.response) ? recordedDetail(h.response) : null;
 
   return (
     <section className="ev-root sdp" aria-label={`Step ${h.n} detail`} data-testid="step-detail" style={{ "--ev-scale": zoom / 100 }}
       onKeyDown={(e) => { if (e.key === "Escape") onClose?.(); }}>
       <div className="sdp__head">
         <span className="sdp__num" aria-hidden="true">{h.n}</span>
+        {/* Full screen and close stay on the title's line (criterion 20): the other controls wrap inside .sdp__headmain */}
+        <div className="sdp__headmain">
         <div className="sdp__title">
           <h3>{txt(h.title)}</h3>
           <span className="ev-muted">{from.label} → {to.label}</span>{" "}
@@ -112,11 +150,17 @@ export default function StepDetailPanel({ hops = [], selected = null, onSelect, 
         <button type="button" aria-pressed={rfc} onClick={toggleRfc} data-testid="rfc-toggle">RFC info</button>
         <button type="button" aria-label="Previous step" disabled={!prev} onClick={() => prev && onSelect?.(prev.n)}>‹ Prev</button>
         <button type="button" aria-label="Next step" disabled={!next} onClick={() => next && onSelect?.(next.n)}>Next ›</button>
-        {onFullScreen && <button ref={fullScreenRef} type="button" data-testid="detail-fullscreen" aria-label={fullScreen ? "Exit full screen details" : "Full screen details"} onClick={onFullScreen}>{fullScreen ? "Exit full screen" : "Full screen"}</button>}
-        {onClose && <button type="button" aria-label="Close step detail" onClick={onClose}>×</button>}
+        </div>
+        {(onFullScreen || onClose) && (
+          <span className="sdp__end">
+            {onFullScreen && <button ref={fullScreenRef} type="button" data-testid="detail-fullscreen" aria-label={fullScreen ? "Exit full screen details" : "Full screen details"} onClick={onFullScreen}>{fullScreen ? "Exit full screen" : "Full screen"}</button>}
+            {onClose && <button type="button" aria-label="Close step detail" onClick={onClose}>×</button>}
+          </span>
+        )}
       </div>
 
       <CallLine hop={h} hops={hops} testId="step-call" />
+      <KeyFacts answered={answered} decided={decided} />
       <div className="sdp__cols" data-rfc={rfc ? "on" : "off"}>
         <div className="sdp__col">
           <h4>What happened</h4>
@@ -157,10 +201,15 @@ export default function StepDetailPanel({ hops = [], selected = null, onSelect, 
 
         <div className="sdp__col">
           <h4>Request</h4>
-          {recorded(h.request) ? <JsonView value={recordedDetail(h.request)} label={`Step ${h.n} request`} hot={hot} /> : callOf(h, hops).answer ? <JsonView value={recordedDetail(callOf(h, hops).hop.request)} label={`Step ${h.n} answered request`} hot={hot} /> : <p className="ev-muted">{h.request && typeof h.request === "object" && !Array.isArray(h.request) && !Object.keys(h.request).length ? "No recorded request." : "No request recorded."}</p>}
+          {request != null ? (<>
+            <JsonView value={request} label={`Step ${h.n} ${recorded(h.request) ? "request" : "answered request"}`} hot={hot} decode={false} />
+            <DecodedTokens value={request} label={`Step ${h.n} request`} hot={hot} />
+          </>) : <p className="ev-muted">{h.request && typeof h.request === "object" && !Array.isArray(h.request) && !Object.keys(h.request).length ? "No recorded request." : "No request recorded."}</p>}
           <h4>Response</h4>
-          {recorded(h.response) ? <JsonView value={recordedDetail(h.response)} label={`Step ${h.n} response`} hot={hot} decode={false} /> : <p className="ev-muted">No response recorded.</p>}
-          <DecodedTokens value={recordedDetail([h.request, h.response])} label={`Step ${h.n}`} />
+          {response != null ? (<>
+            <JsonView value={response} label={`Step ${h.n} response`} hot={hot} decode={false} />
+            <DecodedTokens value={response} label={`Step ${h.n} response`} hot={hot} />
+          </>) : <p className="ev-muted">No response recorded.</p>}
           {h.traceparent && <p className="ev-muted">traceparent <span className="ev-mono">{txt(h.traceparent)}</span></p>}
         </div>
 

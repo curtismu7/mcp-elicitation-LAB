@@ -4,14 +4,22 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import App from "../App.jsx";
-import AgentRunTab, { promptOf, caseFor, hopsOf } from "../AgentRunTab.jsx";
+import AgentRunTab, { promptOf, caseFor, hopsOf, outcomeOf, replyOf } from "../AgentRunTab.jsx";
+import ActorCard from "../evidence/ActorCard.jsx";
+import SequenceView from "../evidence/SequenceView.jsx";
 import { AIRLINE } from "../brand/airlineBrand.js";
 import { postMode } from "../api.js";
+import { runToJson } from "../agent-run/runFile.js";
 
 vi.mock("../api.js", async (importOriginal) => {
   const actual = await importOriginal();
   return { ...actual, postMode: vi.fn(async (source) => ({ source, realAvailable: true })), resetServer: vi.fn(async () => ({ reset: true })) };
 });
+vi.mock("../agent-run/useRevealedHops.js", () => ({ default: ({ hops }) => ({
+  shown: hops, revealed: hops.length, total: hops.length, playing: false, done: hops.length > 0,
+  held: false, last: hops.at(-1) ?? null, toggle: vi.fn(), replay: vi.fn(), skip: vi.fn(),
+  stepBack: vi.fn(), stepForward: vi.fn(), speed: 0, setSpeed: vi.fn(),
+}) }));
 
 const REAL_SCEN = [
   { id: "form-accept-real", group: "Form mode", title: "Real wire: form, the person accepts", blurb: "b", tool: "t", autopilot: "accept", spec: [], expectedFindings: [] },
@@ -34,8 +42,12 @@ const PARKED = (id = "r1") => ({
     requestedSchema: { type: "object", properties: { partySize: { type: "integer", title: "Party size" } }, required: ["partySize"] },
     compliance: [{ level: "MUST", text: "Shows which server is asking." }] },
   transcript: [
-    { n: 1, dir: "client→server", kind: "request", method: "initialize", json: { method: "initialize" }, traceparent: "00-" + "a".repeat(32) + "-b".repeat(16) + "-01" },
-    { n: 2, dir: "server→client", kind: "request", method: "elicitation/create", json: { method: "elicitation/create", params: { mode: "form", message: "A few details" } }, traceparent: "00-" + "a".repeat(32) + "-b".repeat(16) + "-01" },
+    { n: 1, dir: "client→server", kind: "request", method: "initialize", json: { id: 0, method: "initialize" }, traceparent: "00-" + "a".repeat(32) + "-b".repeat(16) + "-01" },
+    { n: 2, dir: "server→client", kind: "response", json: { id: 0, result: { protocolVersion: "2025-11-25" } }, traceparent: "00-" + "a".repeat(32) + "-b".repeat(16) + "-01" },
+    { n: 3, dir: "client→server", kind: "notification", method: "notifications/initialized", json: { method: "notifications/initialized" }, traceparent: "00-" + "a".repeat(32) + "-b".repeat(16) + "-01" },
+    { n: 4, dir: "client→server", kind: "request", method: "tools/call", json: { id: 1, method: "tools/call", params: {} }, traceparent: "00-" + "a".repeat(32) + "-b".repeat(16) + "-01" },
+    { n: 5, dir: "server→client", kind: "request", method: "elicitation/create", json: { id: 99, method: "elicitation/create", params: { mode: "form", message: "A few details" } }, traceparent: "00-" + "a".repeat(32) + "-b".repeat(16) + "-01" },
+    { n: 6, dir: "person", kind: "ui", json: { action: "accept" } },
   ],
   outcome: null,
 });
@@ -43,8 +55,8 @@ const DONE = (id = "r2") => {
   const p = PARKED(id);
   return { ...p, id, status: "done", pending: null,
     transcript: [...p.transcript,
-      { n: 3, dir: "client→server", kind: "response", json: { result: { action: "accept", content: { partySize: 4 } } }, traceparent: "00-" + "a".repeat(32) + "-b".repeat(16) + "-01" },
-      { n: 4, dir: "server→client", kind: "response", json: { result: { content: [{ type: "text", text: "Booked 4 at Harbour Grill." }] } }, traceparent: "00-" + "a".repeat(32) + "-b".repeat(16) + "-01" }],
+      { n: 7, dir: "client→server", kind: "response", json: { id: 99, result: { action: "accept", content: { partySize: 4 } } }, traceparent: "00-" + "a".repeat(32) + "-b".repeat(16) + "-01" },
+      { n: 8, dir: "server→client", kind: "response", json: { id: 1, result: { content: [{ type: "text", text: "Booked 4 at Harbour Grill." }] } }, traceparent: "00-" + "a".repeat(32) + "-b".repeat(16) + "-01" }],
     outcome: "Booked 4 at Harbour Grill. Real SDK wire." };
 };
 
@@ -65,10 +77,12 @@ function mockApi() {
     if (clean === "/api/mode") return ok({ source: body?.source ?? "mock", realAvailable: true });
     if (clean === "/api/runs") {
       const r = queue.runs?.shift();
+      if (r instanceof Error) return { ok: false, status: 503, json: async () => ({ message: r.message }) };
       return r ? ok(r) : ok(DONE());
     }
     if (clean.startsWith("/api/runs/") && clean.endsWith("/respond")) {
       const r = queue.respond?.shift();
+      if (r instanceof Error) return { ok: false, status: 503, json: async () => ({ message: r.message }) };
       return r ? ok(r) : ok(DONE());
     }
     if (clean === "/api/reset") return ok({ reset: true });
@@ -93,6 +107,10 @@ describe("chat-first: the agent is the landing view (criterion 21)", () => {
     window.location.hash = "";
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("composer-input")).toBeInTheDocument());
+    expect(screen.getByTestId("shell-bar")).toHaveClass("shell-bar--std");
+    expect(screen.getByTestId("shell-brand")).toHaveTextContent("MCP Elicitation LAB");
+    expect(screen.getByTestId("nav-agent")).toHaveAttribute("aria-current", "page");
+    expect(screen.getByTestId("nav-scenarios")).toHaveAttribute("href", "#scenarios");
     expect(screen.getByTestId("agent-column")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("mode-modal-ok"));
     window.location.hash = "#scenario-form-accept";
@@ -145,11 +163,10 @@ describe("chat-first: the agent is the landing view (criterion 21)", () => {
     await ready();
     await type("Show my trip");
     expect(screen.getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByTestId("mode")).toHaveTextContent("MOCK");
     expect(globalThis.fetch.mock.calls.filter(([url]) => String(url) === "/api/runs")).toHaveLength(0);
     acknowledge({ source: "real", realAvailable: true });
     await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"));
-    expect(screen.getByTestId("mode")).toHaveTextContent("REAL");
+    expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true");
     await waitFor(() => expect(document.querySelector('[data-testid="chat-elicit"]')).toBeInTheDocument());
     expect(screen.queryByTestId("mode-modal")).toBeNull();
   });
@@ -256,7 +273,7 @@ describe("Agent-driven Real stays truthful and usable", () => {
       await ready();
       await type("Show my trip");
       await waitFor(() => expect(document.querySelector('[data-testid="chat-elicit"]')).toBeInTheDocument());
-      await waitFor(() => expect(screen.getByTestId("mode")).toHaveTextContent("REAL"));
+      await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"));
       const num = screen.getByRole("spinbutton");
       // The shared modal also remembers failed writes for this page load. Chromium's browser
       // proof exercises this same case; that fallback is intentional, not a lab-local rewrite.
@@ -283,24 +300,186 @@ describe("Agent-driven Real stays truthful and usable", () => {
     fireEvent.click(screen.getByRole("button", { name: /submit/i }));
     await waitFor(() => expect(screen.getAllByTestId("turn-answer-text").length).toBeGreaterThan(0));
     expect(screen.queryByText(/Ping checked this run/)).toBeNull();
-    expect(screen.getAllByText("MCP client").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("MCP server").length).toBeGreaterThan(0);
+    const hops = hopsOf(DONE("same-id"));
+    expect(hops.findLast((hop) => hop.narrative === "Response").spec.why).toContain("The MCP server is the local responder; the MCP client is the local receiver");
+    expect(document.body).toHaveTextContent("MCP tool");
+    const { container, unmount } = render(<ActorCard actorId="mcp" hops={hops} />);
+    expect(screen.getByTestId("actor-card")).toHaveTextContent(/tool.*checks|checks.*tool/i);
+    unmount();
   });
 });
 
 describe("faithful MCP evidence", () => {
-  it("keeps the real SDK response and never invents HTTP 200 for an outcome or a refusal", () => {
-    for (const run of [DONE("done"), { ...DONE("refused"), outcome: "No booking made: the person declined." }]) {
-      const hops = hopsOf(run);
-      const response = hops.findLast((hop) => hop.title === "Response");
-      const answer = hops.find((hop) => hop.title === "The answer");
-      expect(response.request.text).toContain("Booked 4");
-      expect(response.response).toBeNull();
-      expect(answer.request.text).toContain(run.outcome);
-      expect(answer.response).toBeNull();
-      expect(answer).not.toHaveProperty("response.status");
-      expect(document.body).not.toHaveTextContent("200 OK");
+  it("keeps the real SDK response and never renders an invented HTTP 200 for a refusal", () => {
+    const run = { ...DONE("refused"), outcome: "No booking made: the person declined." };
+    run.transcript.at(-1).json = { id: 1, result: { isError: true, content: [{ type: "text", text: run.outcome }] } };
+    const hops = hopsOf(run);
+    expect(hops.findLast((hop) => hop.narrative === "Response").request.text).toContain("declined");
+    for (const hop of hops) {
+      // The final summary is not enriched; protocol hops normalize no response body to {}.
+      expect(hop.response ?? {}).toEqual({});
+      expect(hop).not.toHaveProperty("response.status");
     }
+    const { container, unmount } = render(<SequenceView hops={hops} shown={hops} />);
+    expect(container).not.toHaveTextContent(/200 OK|\b200\b/);
+    expect(container).toHaveTextContent(/denied/i);
+    unmount();
+  });
+
+  it.each([
+    ["decline", "No booking made: the person declined.", { result: { isError: true, content: [{ type: "text", text: "No booking made: the person declined." }] } }, "DENY", "deny"],
+    ["cancel", "Dismissed without a choice: nothing booked. Will ask again later.", { result: { isError: true, content: [{ type: "text", text: "Dismissed without a choice: nothing booked. Will ask again later." }] } }, "DENY", "deny"],
+    ["wire failure", "The call failed on the real wire: SDK timeout", { error: { message: "SDK timeout" } }, "ERROR", "error"],
+  ])("chat and every evidence verdict agree on a %s", async (_name, outcome, response, chatOutcome, verdict) => {
+    queue.runs = [PARKED(_name)];
+    queue.scenarios = REAL_SCEN;
+    const run = { ...DONE(_name), outcome };
+    if (["decline", "cancel"].includes(_name)) {
+      run.transcript.find((m) => m.dir === "person").json.action = _name;
+      run.transcript.find((m) => m.dir === "client→server" && m.kind === "response").json.result.action = _name;
+    } else {
+      // An immediate wire failure never recorded the person's acceptance or an accept reply.
+      run.transcript = run.transcript.filter((m) => ![6, 7].includes(m.n));
+    }
+    run.transcript[run.transcript.length - 1] = { ...run.transcript.at(-1), kind: response.error ? "error" : "response", json: { id: 1, ...response } };
+    queue.respond = [run];
+    mockApi();
+    const unmountApp = render(<AgentRunTab />).unmount;
+    await type("Show my trip");
+    await waitFor(() => expect(document.querySelector('[data-testid="chat-elicit"]')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /^Decline$/ }));
+    await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent(outcome));
+    expect(outcomeOf(run)).toMatchObject({ outcome: chatOutcome, verdict });
+    expect(replyOf(run).outcome).toBe(chatOutcome);
+    expect(screen.getByTestId("turn")).toHaveTextContent(chatOutcome);
+    expect(screen.getByTestId("verdict-banner")).toHaveTextContent(chatOutcome === "DENY" ? "REFUSED" : chatOutcome === "ERROR" ? "ERROR" : "DONE");
+    const rows = await waitFor(() => {
+      const found = [...document.querySelectorAll(".sq-row")].map((row) => row.dataset.verdict);
+      expect(found.length).toBe(hopsOf(run).length);
+      return found;
+    });
+    const hops = hopsOf(run);
+    expect(hops.filter((hop) => hop.narrative === "Response").at(-1).verdict).toBe(verdict);
+    expect(hops.find((hop) => hop.title === "The answer").verdict).toBe(verdict);
+    expect(rows).toEqual(hops.map((hop) => hop.verdict));
+    expect(rows.at(-2)).toBe(verdict);
+    expect(rows.at(-1)).toBe(verdict);
+    expect(rows).not.toContain("allow");
+    // ok means this earlier setup exchange completed (done/Sent), not an overall permit.
+    // Only the recorded refusal/failure, its completion and the answer inherit the run outcome.
+    const expected = _name === "wire failure"
+      ? [[1, "ok"], [2, "ok"], [3, "ok"], [4, "ok"], [5, "ok"], [8, "error"], [9, "error"]]
+      : [[1, "ok"], [2, "ok"], [3, "ok"], [4, "ok"], [5, "ok"], [7, verdict], [8, verdict], [9, verdict]];
+    expect(hops.map((hop) => [hop.n, hop.verdict])).toEqual(expected);
+    expect(new Set(hops.map((hop) => hop.n)).size).toBe(hops.length);
+    expect(hops.filter((hop) => hop.narrative === "Response").map((hop) => hop.verdict)).toEqual(_name === "wire failure" ? ["ok", "error"] : ["ok", "deny", "deny"]);
+    unmountApp();
+  });
+
+  it("a tool's isError result and cancellation are failures or refusals, never successful steps", () => {
+    const run = DONE("tool-error");
+    run.outcome = "The server could not store the key.";
+    run.transcript.at(-1).json = { id: 1, result: { isError: true, content: [{ type: "text", text: run.outcome }] } };
+    expect(outcomeOf(run).outcome).toBe("ERROR");
+    expect(hopsOf(run).filter((hop) => ["Response", "The answer"].includes(hop.narrative)).map((hop) => hop.verdict)).toEqual(["ok", "ok", "error", "error"]);
+    expect(hopsOf(run).every((hop) => ["agent", "mcp", "page"].includes(hop.from) && ["agent", "mcp", "page"].includes(hop.to))).toBe(true);
+    expect(hopsOf(run).every((hop) => !hop.fact.includes("{from}") && !hop.spec?.why?.includes("{from}"))).toBe(true);
+    expect(hopsOf(run).filter((hop) => hop.narrative === "Response").at(-1).spec.why).toContain("The MCP server is the local responder; the MCP client is the local receiver");
+  });
+
+  it.each(["decline", "cancel"])("a leaky-URL %s uses the recorded MCP action, never PERMIT", (action) => {
+    const run = { ...DONE(`leaky-${action}`), outcome: `Client replied: ${action}. The URL carried a credential and a token.` };
+    run.transcript.find((m) => m.dir === "client→server" && m.kind === "response").json.result.action = action;
+    expect(outcomeOf(run)).toMatchObject({ outcome: "DENY", verdict: "deny" });
+    expect(hopsOf(run).at(-2).verdict).toBe("deny");
+    expect(hopsOf(run).at(-1).verdict).toBe("deny");
+  });
+
+  it.each([
+    ["outcome", (run) => { run.outcome = null; }],
+    ["terminal response", (run) => { run.transcript = run.transcript.filter((m) => m.n !== 8); }],
+    ["initialization response only", (run) => { run.transcript = run.transcript.filter((m) => m.n < 5); }],
+    ["malformed response payload", (run) => { run.transcript.at(-1).json = { jsonrpc: "2.0", id: 1 }; }],
+    ["mis-correlated response ID", (run) => { run.transcript.at(-1).json.id = 2; }],
+  ])("a completed run with a missing or malformed %s is an error, not an empty success", (_missing, damage) => {
+    const run = DONE(`malformed-${_missing}`);
+    damage(run);
+    expect(outcomeOf(run)).toMatchObject({ outcome: "ERROR", verdict: "error" });
+    expect(replyOf(run)).toMatchObject({ outcome: "ERROR", who: "Lab server" });
+    const hops = hopsOf(run);
+    expect(hops.at(-1)).toMatchObject({ title: "The answer", verdict: "error" });
+    expect(hops.find((hop) => hop.n === 8)?.verdict ?? "error").toBe("error");
+    expect(hops.find((hop) => hop.n === 2)).toMatchObject({ verdict: "ok" });
+  });
+
+  it("a completed run without a tool call does not blame its earlier setup response", () => {
+    const run = DONE("no-tool-call");
+    run.transcript = run.transcript.filter((m) => m.n < 5);
+    run.outcome = "No tool result can be claimed without a call.";
+    const hops = hopsOf(run);
+    expect(outcomeOf(run).verdict).toBe("error");
+    expect(hops.find((hop) => hop.n === 2).verdict).toBe("ok");
+    expect(hops.every((hop) => hop.n !== 4 || hop.verdict === "ok")).toBe(true);
+    expect(hops.at(-1)).toMatchObject({ title: "The answer", verdict: "error" });
+  });
+
+  it("a failed elicitation response clears the parked run's successful-looking evidence", async () => {
+    queue.runs = [PARKED("parked")];
+    queue.respond = [new Error("Response transport unavailable")];
+    mockApi();
+    render(<AgentRunTab />);
+    await type("Show my trip");
+    await waitFor(() => expect(screen.getByTestId("chat-elicit")).toBeInTheDocument());
+    expect(screen.getByTestId("evidence-count")).not.toHaveTextContent("nothing run yet");
+    fireEvent.click(screen.getByRole("button", { name: /^Decline$/ }));
+    await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("Response transport unavailable"));
+    expect(screen.getByTestId("verdict-banner")).toHaveTextContent("ERROR");
+    expect(screen.getByTestId("evidence-count")).toHaveTextContent("nothing run yet");
+    expect(document.querySelectorAll(".sq-row")).toHaveLength(0);
+    expect(screen.queryByTestId("chat-elicit")).toBeNull();
+  });
+
+  it("the answer hop number is unique after skipped person and browser records", () => {
+    const run = DONE("numbered");
+    run.transcript.push({ n: 8, dir: "person", kind: "ui", json: { action: "accept" } }, { n: 9, dir: "browser", kind: "browser", json: null });
+    const hops = hopsOf(run);
+    expect(hops.at(-1).title).toBe("The answer");
+    expect(new Set(hops.map((hop) => hop.n)).size).toBe(hops.length);
+    expect(hops.at(-1).n).toBeGreaterThan(Math.max(...run.transcript.map((m) => m.n)));
+  });
+
+  it("labels every Real SDK hop as real in the Run Record", () => {
+    const hops = hopsOf(DONE("provenance"));
+    expect(hops.length).toBeGreaterThan(0);
+    expect(hops.every((hop) => hop.source === "real" && hop.mock === false)).toBe(true);
+  });
+
+  it("redacts URL userinfo in saved run evidence as well as on screen", () => {
+    const run = DONE("leaky-url");
+    const secret = "https://alice:hunter2@mcp.example/files?access_token=eyJ.mock.token";
+    run.transcript.at(-1).json.result.content[0].text = `URL: ${secret}`;
+    run.outcome = `The tool returned ${secret}`;
+    const hops = hopsOf(run);
+    const saved = runToJson({ hops, turns: [replyOf(run)] });
+    expect(saved).not.toContain("hunter2");
+    expect(saved).toContain("alice:<hidden>@mcp.example");
+    expect(saved).not.toContain("eyJ.mock.token");
+    expect(JSON.stringify(hops)).toContain("alice:<hidden>@mcp.example");
+  });
+
+  it("a later transport failure clears the previous run's successful evidence", async () => {
+    queue.runs = [DONE("first"), new Error("Transport unavailable")];
+    mockApi();
+    render(<AgentRunTab />);
+    await type("Show my trip");
+    await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("Booked 4"));
+    expect(screen.getByTestId("evidence-column")).toHaveTextContent("Booked 4");
+    await type("Show my trip");
+    await waitFor(() => expect(screen.getAllByTestId("turn-answer-text").at(-1)).toHaveTextContent("Transport unavailable"));
+    expect(screen.getByTestId("verdict-banner")).toHaveTextContent("ERROR");
+    expect(screen.getByTestId("evidence-count")).toHaveTextContent("nothing run yet");
+    expect(screen.getByTestId("evidence-column")).not.toHaveTextContent("Booked 4");
+    expect(document.querySelectorAll(".sq-row")).toHaveLength(0);
   });
 });
 

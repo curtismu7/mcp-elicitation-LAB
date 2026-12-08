@@ -109,6 +109,8 @@ Runs the server (vitest), the web UI (vitest) and the repo checks (`node --test 
 - License: MIT (see `LICENSE`).
 - Found a problem? Open an issue on the repo.
 
+Third-party notice: this lab includes elkjs 0.12.2 (Eclipse Layout Kernel; see the `elkjs` entry in `THIRD-PARTY-NOTICES.md`), used unmodified under the Eclipse Public License 2.0. It lays out the Topology view of the evidence column and loads only when that view opens.
+
 ---
 
 ## Real mode: a real SDK elicitation wire on loopback

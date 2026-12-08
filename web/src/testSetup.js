@@ -22,3 +22,9 @@ afterEach(() => { try { sessionStorage.clear(); } catch { /* none */ } });
 class RO { observe() {} unobserve() {} disconnect() {} }
 globalThis.ResizeObserver ??= RO;
 globalThis.DOMMatrixReadOnly ??= class { constructor() { this.m22 = 1; } };
+Element.prototype.scrollIntoView = Element.prototype.scrollIntoView || function scrollIntoView() {};
+// React Flow needs non-zero measurements to render its node buttons in jsdom.
+Object.defineProperties(HTMLElement.prototype, {
+  offsetWidth: { configurable: true, get() { return 200; } },
+  offsetHeight: { configurable: true, get() { return 80; } },
+});

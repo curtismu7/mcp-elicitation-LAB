@@ -11,7 +11,7 @@ const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), "diagram-kit
 describe("vendored diagram-kit", () => {
   it("matches diagram-kit.sha256, which names the AI-DEMO-Standalone commit", () => {
     const text = fs.readFileSync(path.join(dir, "diagram-kit.sha256"), "utf8");
-    expect(text.split("\n")[0]).toMatch(/^# vendored byte for byte from curtismu7\/AI-DEMO-Standalone shared\/diagram-kit at [0-9a-f]{7,40}/);
+    expect(createHash("sha256").update(text).digest("hex")).toBe("67112e0bdaebad2af30e99644338d66df250d48c24d3275c267c760d4dbd2057"); // pin bytes at AI-DEMO-Standalone 7fe957cb
     const pins = text.split("\n").filter((l) => l && !l.startsWith("#")).map((l) => l.split(/\s+/));
     // every file the pin lists must exist here with that hash
     for (const [h, f] of pins) expect(createHash("sha256").update(fs.readFileSync(path.join(dir, f))).digest("hex"), f).toBe(h);
