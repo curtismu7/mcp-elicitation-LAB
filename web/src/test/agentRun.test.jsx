@@ -34,7 +34,7 @@ const SCEN_MOCK = [
 
 // A parked real run: the run started, the real elicitation/create arrived, the person must answer.
 const PARKED = (id = "r1") => ({
-  id, scenarioId: "form-accept-real", status: "awaiting_user", user: "alice", source: "real",
+  id, scenarioId: "form-accept-real", status: "awaiting_user", user: "alice", source: "real", api_key: "redact-me", access_token: "redact-me",
   traceId: "a".repeat(32), startedAt: new Date().toISOString(), findings: [], flags: {},
   caps: { form: {}, url: {} },
   pending: { kind: "form", mode: "form", server: { name: "Example Concierge MCP (real SDK)", version: "0.1.0" }, message: "A few details to book Harbour Grill.", buttons: ["accept", "decline", "cancel"], errors: null,

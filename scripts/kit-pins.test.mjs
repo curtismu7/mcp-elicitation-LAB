@@ -15,11 +15,22 @@ const CANONICAL_PINS = {
 const read = (p) => fs.readFileSync(path.join(root, p));
 const digest = (p) => createHash('sha256').update(read(p)).digest('hex');
 
-test('agent-run and evidence copies, including the public logo, match every pinned byte', () => {
+const CONSUMER_ONLY = new Set(['ConsumerStarter.jsx', 'ConsumerViews.jsx', 'SiteHome.jsx', 'ViewSwitch.jsx', 'consumer.css', 'consumer.test.jsx', 'consumerStory.test.jsx', 'useStartView.js']);
+
+test('every retained agent-run and evidence file, including the public logo, matches its canonical pinned byte', () => {
   for (const dir of ['agent-run', 'evidence']) {
     const pin = `web/src/${dir}/${dir}.sha256`;
     const entries = read(pin).toString().split('\n').filter((line) => line && !line.startsWith('#')).map((line) => line.trim().split(/\s+/).reverse());
-    for (const [file, expected] of entries) assert.equal(digest(`web/src/${dir}/${file}`), expected, `${dir}/${file}`);
+    let retained = 0;
+    for (const [file, expected] of entries) {
+      if (dir === 'agent-run' && CONSUMER_ONLY.has(file)) {
+        assert.equal(fs.existsSync(path.join(root, 'web/src', dir, file)), false, file);
+        continue;
+      }
+      assert.equal(digest(`web/src/${dir}/${file}`), expected, `${dir}/${file}`);
+      retained += 1;
+    }
+    assert.ok(retained > 0);
     assert.equal(read('web/public/branding/ping-logo.png').equals(read('web/src/agent-run/branding/ping-logo.png')), true);
   }
 });
@@ -51,11 +62,15 @@ test('hop-detail carries the current redaction implementation and its tested pin
   assert.equal(read('server/test/evidence/lanes.js').equals(read('web/src/evidence/lanes.js')), true);
 });
 
-test('this Agent + Evidence follow-up does not import excluded Story or recordings modules or mutate ACTORS', () => {
+test('the retained kits match their canonical pins; Consumer-only files and test aliases are absent', () => {
   const source = read('web/src/AgentRunTab.jsx').toString();
   assert.ok(!source.includes('Object.assign(ACTORS'));
   assert.ok(!fs.existsSync(path.join(root, 'web/src/story')));
   assert.ok(!fs.existsSync(path.join(root, 'web/src/recordings')));
+  for (const file of ['ConsumerStarter.jsx', 'ConsumerViews.jsx', 'SiteHome.jsx', 'ViewSwitch.jsx', 'consumer.css', 'consumer.test.jsx', 'consumerStory.test.jsx', 'useStartView.js']) {
+    assert.equal(fs.existsSync(path.join(root, 'web/src/agent-run', file)), false, `${file} is Consumer-only`);
+  }
+  assert.equal(fs.existsSync(path.join(root, 'web/src/test/noAutoStory.js')), false);
   for (const [dir, shared] of [['agent-run', 'agent-run'], ['evidence', 'evidence'], ['top-menu', 'top-menu'], ['diagram-kit', 'diagram-kit']]) {
     assert.equal(digest(`web/src/${dir}/${dir}.sha256`), CANONICAL_PINS[dir], `${dir} pin matches canonical ${KIT_COMMIT} (${shared})`);
   }
