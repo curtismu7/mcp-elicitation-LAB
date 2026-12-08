@@ -243,7 +243,13 @@ export default function App() {
             {!presenter && <SpecPanel spec={spec} />}
           </>
         ) : (
-          <AgentRunTab resetKey={resetKey} modeChanged={acceptMode} runActive={setAgentRunActive} />
+          <>
+            <section className="intro elicitation-intro" aria-labelledby="elicitation-intro-title">
+              <h2 id="elicitation-intro-title">How elicitation works</h2>
+              <p>An MCP server can pause a tool call to ask you for missing details in <strong>form</strong> mode, or permission to visit its own page in <strong>URL</strong> mode. You can accept, decline or cancel; your answer returns to the server so the same tool call can continue. Choose a prompt below, then answer the request in the Agent chat.</p>
+            </section>
+            <AgentRunTab resetKey={resetKey} modeChanged={acceptMode} runActive={setAgentRunActive} />
+          </>
         )}
       </main>
       <TalkTrackDialog isOpen={talkOpen} onClose={() => setTalkOpen(false)} talk={talk ?? []} />

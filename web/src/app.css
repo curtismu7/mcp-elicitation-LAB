@@ -5,6 +5,9 @@ html { font-size: var(--fs, 16px); }
 /* The canonical ShellBar owns all header layout (shared/top-menu): no lab overrides. */
 main { max-width: 2200px; margin: 0 auto; }
 .intro { margin: 12px 0 0; max-width: 78ch; color: var(--text-body); font-size: 14px; line-height: 1.5; }
+.elicitation-intro { margin: 16px 16px 0; padding: 12px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
+.elicitation-intro h2 { margin: 0 0 4px; font-size: 20px; color: var(--text); }
+.elicitation-intro p { margin: 0; }
 .seg { display: flex; gap: 6px; align-items: center; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .muted { color: var(--muted); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }

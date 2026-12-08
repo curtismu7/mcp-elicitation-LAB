@@ -18,12 +18,12 @@ export const REAL_SERVER_INFO = { name: 'Example Concierge MCP (real SDK)', vers
 const BOOKING = {
   type: 'object',
   properties: {
-    partySize: { type: 'integer', title: 'Party size', minimum: 1, maximum: 12, default: 2 },
-    date: { type: 'string', format: 'date', title: 'Date' },
-    dietary: { type: 'array', title: 'Dietary needs', minItems: 1, items: { type: 'string', enum: ['none', 'vegetarian', 'vegan', 'gluten-free'] }, default: ['none'] },
-    notes: { type: 'string', title: 'Notes for the restaurant', maxLength: 80 },
+    travelers: { type: 'integer', title: 'Travelers', minimum: 1, maximum: 9, default: 1 },
+    date: { type: 'string', format: 'date', title: 'Departure date' },
+    preferences: { type: 'array', title: 'In-flight preferences', minItems: 1, items: { type: 'string', enum: ['no-preference', 'window', 'aisle', 'extra-legroom'] }, default: ['no-preference'] },
+    notes: { type: 'string', title: 'Notes for the airline', maxLength: 80 },
   },
-  required: ['partySize', 'date'],
+  required: ['travelers', 'date'],
 };
 
 // The page the person "visits" for URL mode. Same contract as the mock's handleBrowser: the
@@ -35,15 +35,15 @@ export function makeRealServer({ page, onPageStep }) {
   const mcp = new McpServer(REAL_SERVER_INFO);
   const elicitText = (r, onAccept) =>
     r.action === 'accept' ? onAccept()
-    : r.action === 'decline' ? { content: [{ type: 'text', text: 'No booking made: the person declined. Offering other restaurants instead.' }] }
-    : { content: [{ type: 'text', text: 'Dismissed without a choice: nothing booked. Will ask again later.' }] };
+    : r.action === 'decline' ? { content: [{ type: 'text', text: 'No flight booked: the person declined. Offering other flights instead.' }] }
+    : { content: [{ type: 'text', text: 'Dismissed without a choice: no flight booked. Will ask again later.' }] };
 
-  mcp.registerTool('book_table', {
-    description: 'Book a table; asks for the details with a form elicitation.',
-    inputSchema: fromJsonSchema({ type: 'object', properties: { restaurant: { type: 'string' } }, required: ['restaurant'], additionalProperties: false }),
-  }, async ({ restaurant }) => {
-    const r = await mcp.server.elicitInput({ mode: 'form', message: `A few details to book ${restaurant}.`, requestedSchema: BOOKING });
-    return elicitText(r, () => ({ content: [{ type: 'text', text: `Booked ${r.content?.partySize} at ${restaurant} on ${r.content?.date} (${(r.content?.dietary ?? ['none']).join(', ')}). Real SDK wire.` }] }));
+  mcp.registerTool('book_flight', {
+    description: 'Book a flight; asks for the details with a form elicitation.',
+    inputSchema: fromJsonSchema({ type: 'object', properties: { flight: { type: 'string' } }, required: ['flight'], additionalProperties: false }),
+  }, async ({ flight }) => {
+    const r = await mcp.server.elicitInput({ mode: 'form', message: `A few details to book ${flight}.`, requestedSchema: BOOKING });
+    return elicitText(r, () => ({ content: [{ type: 'text', text: `Booked ${r.content?.travelers} traveler(s) on ${flight} departing ${r.content?.date} (${(r.content?.preferences ?? ['no-preference']).join(', ')}). Real SDK wire.` }] }));
   });
 
   mcp.registerTool('store_api_key', {

@@ -47,7 +47,7 @@ const TALK = [
 ];
 const T = (n, dir, kind, extra = {}) => ({ n, dir, kind, json: null, traceparent: `00-${"a".repeat(32)}-${"b".repeat(16)}-01`, ...extra });
 const FORM_PENDING = { kind: "form", mode: "form", server: { name: "Example MCP", version: "1" }, message: "A few details", buttons: ["accept", "decline", "cancel"], errors: null,
-  fields: [{ name: "partySize", label: "Party size", kind: "number", required: true, default: 2, min: 1, max: 12, description: null, options: null, format: null }, { name: "date", label: "Date", kind: "string", required: true, format: "date", default: null, description: null, options: null }],
+  fields: [{ name: "travelers", label: "Travelers", kind: "number", required: true, default: 2, min: 1, max: 12, description: null, options: null, format: null }, { name: "date", label: "Date", kind: "string", required: true, format: "date", default: null, description: null, options: null }],
   compliance: [{ level: "MUST", text: "Shows which server is asking." }] };
 const URL_PENDING = { kind: "url", mode: "url", server: { name: "Example MCP", version: "1" }, message: "Sign in", buttons: ["accept", "decline", "cancel"], errors: null, elicitationId: "e1",
   url: { full: "http://xn--exmple-cua.mcp.example/login", valid: true, scheme: "http", host: "xn--exmple-cua.mcp.example", subdomain: "xn--exmple-cua", apex: "mcp.example", warnings: ["The host uses Punycode or non-ASCII characters: it may imitate another site.", "The URL is not HTTPS."] },
@@ -80,6 +80,15 @@ describe("App", () => {
     mockApi();
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("composer-input")).toBeInTheDocument());
+    expect(screen.getByTestId("composer-input").tagName).toBe("TEXTAREA");
+    const explanation = screen.getByRole("region", { name: "How elicitation works" });
+    expect(explanation).toHaveTextContent("pause a tool call");
+    expect(explanation).toHaveTextContent("form mode");
+    expect(explanation).toHaveTextContent("URL mode");
+    expect(explanation).toHaveTextContent("accept, decline or cancel");
+    expect(explanation).toHaveTextContent("the same tool call can continue");
+    expect(explanation.compareDocumentPosition(screen.getByTestId("agent-column")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(document.querySelector("header.shell-bar")).queryByText("How elicitation works")).toBeNull();
     expect(screen.getByTestId("mode-modal")).toHaveAttribute("data-mode", "mock");
     expect(screen.getByTestId("mode-modal")).toHaveTextContent(/MOCK mode, simulated/);
     fireEvent.click(screen.getByTestId("mode-modal-ok"));
@@ -178,22 +187,22 @@ describe("App", () => {
 
   it("a form: shows the dialog with defaults, shows a blocked submit's error, then the outcome", async () => {
     const parked = { ...base, status: "awaiting_user", pending: FORM_PENDING, transcript: [T(1, "client→server", "request", { method: "initialize" })] };
-    const blocked = { ...parked, pending: { ...FORM_PENDING, errors: { partySize: "At most 12" } }, transcript: [...parked.transcript, T(2, "client", "note", { note: "The client blocks sending." })] };
-    const done = { ...base, status: "done", pending: null, outcome: "Booked 3 at Harbour Grill", transcript: [T(1, "client→server", "request", { method: "initialize" }), T(2, "person", "ui", { note: "The person submits the form." })] };
+    const blocked = { ...parked, pending: { ...FORM_PENDING, errors: { travelers: "At most 9" } }, transcript: [...parked.transcript, T(2, "client", "note", { note: "The client blocks sending." })] };
+    const done = { ...base, status: "done", pending: null, outcome: "Booked 3 traveler(s) on PGA101", transcript: [T(1, "client→server", "request", { method: "initialize" }), T(2, "person", "ui", { note: "The person submits the form." })] };
     const calls = mockApi({ runs: [parked, blocked, done] });
     render(<App />);
     await ready();
     fireEvent.click(runButton());
     const dialog = await screen.findByRole("dialog", { name: "Client dialog" });
     expect(dialog).toHaveTextContent("Example MCP");
-    expect(screen.getByLabelText(/Party size/)).toHaveValue(2); // default pre-populated
-    fireEvent.change(screen.getByLabelText(/Party size/), { target: { value: "99" } });
+    expect(screen.getByLabelText(/Travelers/)).toHaveValue(2); // default pre-populated
+    fireEvent.change(screen.getByLabelText(/Travelers/), { target: { value: "99" } });
     fireEvent.change(screen.getByLabelText(/Date/), { target: { value: "2026-12-24" } });
     fireEvent.click(screen.getByRole("button", { name: /Submit/ }));
-    await waitFor(() => expect(screen.getByText("At most 12")).toBeInTheDocument());
-    expect(calls.find((c) => c.url.includes("/respond")).body).toEqual({ action: "accept", content: { partySize: 99, date: "2026-12-24" } });
-    expect(screen.getByLabelText(/Party size/)).toHaveValue(99); // what the person typed is kept, not reset to the default
-    fireEvent.change(screen.getByLabelText(/Party size/), { target: { value: "3" } });
+    await waitFor(() => expect(screen.getByText("At most 9")).toBeInTheDocument());
+    expect(calls.find((c) => c.url.includes("/respond")).body).toEqual({ action: "accept", content: { travelers: 99, date: "2026-12-24" } });
+    expect(screen.getByLabelText(/Travelers/)).toHaveValue(99); // what the person typed is kept, not reset to the default
+    fireEvent.change(screen.getByLabelText(/Travelers/), { target: { value: "3" } });
     fireEvent.click(screen.getByRole("button", { name: /Submit/ }));
     await waitFor(() => expect(screen.getByTestId("outcome")).toHaveTextContent("Booked 3"));
     expect(screen.queryByRole("dialog", { name: "Client dialog" })).not.toBeInTheDocument();

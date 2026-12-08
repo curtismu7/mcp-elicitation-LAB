@@ -52,7 +52,7 @@ export function outcomeOf(run) {
   return { outcome: failedOutcome ? "ERROR" : denied ? "DENY" : "PERMIT", verdict: failedOutcome ? "error" : denied ? "deny" : "ok" };
 }
 
-// The three fleet prompts, worded for this lab's stories, mapped to the real scenarios.
+// The three fleet prompts and two MCP-specific cases, mapped to the real scenarios.
 export const promptOf = (sc) => {
   if (sc.id === "form-accept-real") return "Show my trip";
   if (sc.id === "url-create-real") return "Store my API key";
@@ -65,16 +65,18 @@ export const promptOf = (sc) => {
 // Typed text -> a real scenario id. Unknown or two readings: null (the agent asks, nothing runs).
 export function caseFor(text) {
   const t = String(text ?? "").toLowerCase();
-  const asksTrip = /\b(show|see|view|look up|book)\b.*\b(trip|itinerary|table|booking|flight|reservation)\b|\bmy trip\b|\bbook\b/.test(t);
+  const asksTrip = /\b(show|see|view|look up)\b.*\b(trip|itinerary|booking|flight|reservation)\b|\bbook\b.*\b(flight|trip|reservation)\b|\bmy trip\b/.test(t);
   const asksKey = /\b(store|save|api key|set.?up.?key)\b/.test(t) && /\bkey\b/.test(t);
   const asksReplay = /\b(replay|replay that|captured credential|stolen token|reuse)\b/.test(t);
   const asksPassword = /\b(password)\b/.test(t) && /\b(form|ask)\b/.test(t);
-  const hits = [asksTrip, asksKey, asksReplay, asksPassword].filter(Boolean).length;
+  const asksFormOnly = /\b(form.only)\b/.test(t) || (/\burl\s*mode\b/.test(t) && /\b(form|ask)\b/.test(t));
+  const hits = [asksTrip, asksKey, asksReplay, asksPassword, asksFormOnly].filter(Boolean).length;
   if (hits > 1) return null;
   if (asksTrip) return "form-accept-real";
   if (asksKey) return "url-create-real";
   if (asksReplay) return "bad-leaky-url-real";
   if (asksPassword) return "bad-password-real";
+  if (asksFormOnly) return "form-only-refusal-real";
   return null;
 }
 
@@ -167,7 +169,7 @@ export default function AgentRunTab({ resetKey = 0, modeChanged = async () => {}
     setTurns((t) => [...t, { id, you: text, working: true }]);
     setSelected(null);
     if (!scId) {
-      setTurns((t) => t.map((x) => (x.id === id ? { id, you: text, who: "Agent", outcome: null, text: "I can book a table (a form elicitation), take an API key on the server's own page (URL mode), or replay a captured credential. Try: \"Show my trip\", \"Store my API key\", or \"Replay that credential an hour later\"." } : x)));
+      setTurns((t) => t.map((x) => (x.id === id ? { id, you: text, who: "Agent", outcome: null, text: "I can book a flight (a form elicitation), take an API key on the server's own page (URL mode), or replay a captured credential. Try: \"Show my trip\", \"Store my API key\", or \"Replay that credential an hour later\"." } : x)));
       return;
     }
     setBusy(true);
@@ -216,13 +218,11 @@ export default function AgentRunTab({ resetKey = 0, modeChanged = async () => {}
   useEffect(() => { runActive(Boolean(run) || Boolean(last?.working) || busy); return () => runActive(false); }, [run, last, busy, runActive]);
   const hops = run ? hopsOf(run) : [];
 
-  const chips = [
-    { id: "form-accept-real", text: promptOf({ id: "form-accept-real" }) },
-    { id: "url-create-real", text: promptOf({ id: "url-create-real" }) },
-    { id: "bad-leaky-url-real", text: promptOf({ id: "bad-leaky-url-real" }), stops: true },
-  ];
   const pickerGroups = [
-    { label: "Runs here", items: chips.map((c) => ({ id: c.id, text: c.text, onPick: () => say(c.text) })) },
+    { label: "Runs here", items: ["form-accept-real", "url-create-real", "bad-leaky-url-real"].map((id) => {
+      const text = promptOf({ id });
+      return { id, text, onPick: () => say(text) };
+    }) },
     { label: "Try a case that stops", items: [
       { id: "bad-password-real", text: promptOf({ id: "bad-password-real" }), onPick: () => say(promptOf({ id: "bad-password-real" })) },
       { id: "form-only-refusal-real", text: promptOf({ id: "form-only-refusal-real" }), onPick: () => say(promptOf({ id: "form-only-refusal-real" })) },
@@ -239,9 +239,8 @@ export default function AgentRunTab({ resetKey = 0, modeChanged = async () => {}
         turns={turns}
         scrollKey={last?.id}
         beat={parked ? <div className="chat-elicit" data-testid="chat-elicit"><ClientDialog pending={parked.pending} onRespond={(action, content) => answer(action, content)} busy={busy} /></div> : null}
-        chips={{ label: "What to type", items: chips.map((c) => ({ id: c.id, text: c.text, stops: Boolean(c.stops), onPick: () => say(c.text) })) }}
-        picker={{ heading: "All prompts", label: "All prompts", groups: pickerGroups }}
-        composer={{ kind: "chat", onSubmit: say, running: working, maxLength: 400, placeholder: "Type what the passenger would say" }}
+        picker={{ heading: "All prompts", label: "All prompts", fillInput: true, groups: pickerGroups }}
+        composer={{ kind: "chat", onSubmit: say, running: working, maxLength: 400, multiLine: true, placeholder: "Type what the passenger would say" }}
       />}
       evidence={<EvidenceColumn
         views={["sequence", "reel", "topology", "tokens", "flow"]}

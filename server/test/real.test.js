@@ -26,10 +26,10 @@ describe('real mode: the wire is real', () => {
     const elicit = fromServer(run, 'elicitation/create');
     expect(elicit.length).toBe(1);
     expect(elicit[0].json.params.mode).toBe('form');
-    expect(elicit[0].json.params.requestedSchema.properties.partySize).toBeTruthy();
-    const done = await lab.respond(run.id, { action: 'accept', content: { partySize: 4, date: '2026-11-20', dietary: ['vegetarian'], notes: 'Window table' } });
+    expect(elicit[0].json.params.requestedSchema.properties.travelers).toBeTruthy();
+    const done = await lab.respond(run.id, { action: 'accept', content: { travelers: 4, date: '2026-11-20', preferences: ['window'], notes: 'Window seat' } });
     expect(done.status).toBe('done');
-    expect(done.outcome).toMatch(/Booked 4 at Harbour Grill/);
+    expect(done.outcome).toMatch(/Booked 4 traveler\(s\) on PGA101/);
     expect(done.outcome).toMatch(/Real SDK wire/);
   });
 
@@ -76,10 +76,10 @@ describe('real mode: the wire is real', () => {
   it('respond: client-side validation blocks a schema-breaking submit and nothing is sent', async () => {
     const lab = createRealLab(E15);
     const run = await lab.start({ scenarioId: 'form-accept-real' });
-    const blocked = await lab.respond(run.id, { action: 'accept', content: { partySize: 99, date: 'tomorrow' } });
+    const blocked = await lab.respond(run.id, { action: 'accept', content: { travelers: 99, date: 'tomorrow' } });
     expect(blocked.flags.clientBlocked).toBe(true);
-    expect(blocked.pending.errors).toEqual({ partySize: 'At most 12', date: 'Not a valid date' });
-    const fixed = await lab.respond(run.id, { action: 'accept', content: { partySize: 6, date: '2026-12-01' } });
+    expect(blocked.pending.errors).toEqual({ travelers: 'At most 9', date: 'Not a valid date' });
+    const fixed = await lab.respond(run.id, { action: 'accept', content: { travelers: 6, date: '2026-12-01' } });
     expect(fixed.status).toBe('done');
     expect(fixed.outcome).toMatch(/Booked 6/);
   });
