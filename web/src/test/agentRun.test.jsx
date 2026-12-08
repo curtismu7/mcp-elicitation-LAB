@@ -1,8 +1,8 @@
 // Chat-first conversion (docs/specs/2026-12-05-chat-first-conversion.md): criterion-21 tests,
 // written first. The chat opens as the landing view over the real SDK wire; the 19 teaching
 // scenarios stay on the Scenarios tab. The person answers the real elicitation inside the chat.
-import { describe, expect, it, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
+import { cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import App from "../App.jsx";
 import AgentRunTab, { promptOf, caseFor, hopsOf, outcomeOf, replyOf } from "../AgentRunTab.jsx";
 import ActorCard from "../evidence/ActorCard.jsx";
@@ -98,14 +98,21 @@ const type = async (text) => {
   fireEvent.submit(box.closest("form") ?? box);
 };
 
-beforeEach(() => { queue = {}; window.location.hash = "#agent"; try { sessionStorage.clear(); } catch { /* n/a */ } });
+afterEach(cleanup);
+beforeEach(() => {
+  cleanup(); queue = {}; window.location.hash = "#agent";
+  try { sessionStorage.clear(); sessionStorage.setItem("agentRun.console:mcp-elicitation-lab", JSON.stringify("details")); } catch { /* n/a */ }
+});
 
 describe("chat-first: the agent is the landing view (criterion 21)", () => {
-  it("criterion 1: empty hash opens Agent run; Scenarios keeps the teaching page; #scenario-* lands on Scenarios", async () => {
+  it("criterion 1: empty hash opens Agent Console; Scenarios keeps the teaching page; #scenario-* lands on Scenarios", async () => {
     queue.scenarios = SCEN_MOCK;
     mockApi();
     window.location.hash = "";
+    sessionStorage.removeItem("agentRun.console:mcp-elicitation-lab");
     render(<App />);
+    expect(await screen.findByTestId("console-view")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show details" }));
     await waitFor(() => expect(screen.getByTestId("composer-input")).toBeInTheDocument());
     expect(screen.getByTestId("shell-bar")).toHaveClass("shell-bar--std");
     expect(screen.getByTestId("shell-brand")).toHaveTextContent("MCP Elicitation LAB");
@@ -433,7 +440,8 @@ describe("faithful MCP evidence", () => {
     expect(screen.getByTestId("evidence-count")).not.toHaveTextContent("nothing run yet");
     fireEvent.click(screen.getByRole("button", { name: /^Decline$/ }));
     await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("Response transport unavailable"));
-    expect(screen.getByTestId("verdict-banner")).toHaveTextContent("ERROR");
+    // No post-answer run was recorded; the chat reports the transport error, not an evidence verdict.
+    expect(screen.queryByTestId("verdict-banner")).toBeNull();
     expect(screen.getByTestId("evidence-count")).toHaveTextContent("nothing run yet");
     expect(document.querySelectorAll(".sq-row")).toHaveLength(0);
     expect(screen.queryByTestId("chat-elicit")).toBeNull();
@@ -476,7 +484,7 @@ describe("faithful MCP evidence", () => {
     expect(screen.getByTestId("evidence-column")).toHaveTextContent("Booked 4");
     await type("Show my trip");
     await waitFor(() => expect(screen.getAllByTestId("turn-answer-text").at(-1)).toHaveTextContent("Transport unavailable"));
-    expect(screen.getByTestId("verdict-banner")).toHaveTextContent("ERROR");
+    expect(screen.queryByTestId("verdict-banner")).toBeNull();
     expect(screen.getByTestId("evidence-count")).toHaveTextContent("nothing run yet");
     expect(screen.getByTestId("evidence-column")).not.toHaveTextContent("Booked 4");
     expect(document.querySelectorAll(".sq-row")).toHaveLength(0);

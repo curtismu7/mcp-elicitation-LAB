@@ -6,6 +6,8 @@ The page every standalone `-LAB` with a run engine uses: an agent column (left) 
 Owner decisions 2026-11-28: **"Agent run" is the first and default tab**; the lab's existing tabs stay after it, unchanged;
 the evidence column has five views by default since criterion 26 (2026-12-06): Sequence, Movie reel, Topology, Tokens and Flow, with Sequence still the default view. Spec and decisions: `docs/ui-audit-2026-11-27/UI-STANDARD.md` and criterion 26 of `docs/specs/2026-11-29-final-ui-standard.md`.
 
+The Console-first layout and its complete adoption contract are documented at the end of this file.
+
 ## Vendor it
 Copy every file in this folder into `web/src/agent-run/`, next to `web/src/evidence/`, `web/src/json/` and `web/src/diagram-kit/` (all four
 folders are needed; they import each other by sibling path). Add `import "./agent-run/agent-run.css"`, `@xyflow/react` ^12.12, `motion` **exactly 14.14.0** and `elkjs` **exactly 0.12.2** to the lab's `web/package.json`, with the lockfile updated in the same commit. The stylesheet needs the shared `--flow-canvas`, `--flow-beam-idle`, `--flow-beam-seen`, `--flow-glow`, `--box-dark`, `--on-box` and `--node-rest` tokens (standard 4.1); `standalone-ui.css` currently leaves those tokens to the next adoption change.
@@ -74,7 +76,38 @@ Going from one agent demo to another, the agent interface is the same: same colu
 - A lab's own panels go in `EvidenceColumn` children and show only what really ran (never a skipped hop's data).
 - Mock and Real: the hops come from the engine in either mode; the Mock/Real toggle stays in the header (rules 19, 26).
 
-## Consumer first (criterion 29, kit round 6)
+## Console first (criterion 29, kit round 7)
+
+Spec: `docs/specs/2026-12-07-console-first-standard.md`, the 2026-12-08 Agent + Decision amendment `docs/specs/2026-12-08-agent-decision-console.md`; build handoff: `docs/HANDOFF-2026-12-07-console-view.md`.
+A lab renders one `<ConsoleViews>` with the same single `AgentColumn`, run/reveal controller and prompts it already uses.
+Console opens by default; `?details=1` and `?classic=1` select the unchanged Details and retained Classic views.
+The last view is remembered per lab in sessionStorage. Navigation only moves the agent host: it never sends or starts a run.
+
+```jsx
+<ConsoleViews labId={LAB_ID} prompts={PROMPTS} busy={busy} onAsk={ask}
+  agent={agent} shellBar={shellBar} run={{ hops, shown: live.shown, live, selected,
+    onSelect: setSelected, runKey, JsonView: JsonPane, decision, mode: mock ? "mock" : "real" }}
+  layoutProps={{ evidence, onStartOver: startOver, labId: LAB_ID }}
+  details={(slot) => <main>{slot}</main>}
+  classic={{ site, prompts: STORY_PROMPTS[mode], story: { /* the existing auto Story data */ } }} />
+```
+
+The callback `details` receives the one shared Agent + Evidence layout (including its resize/placement controls). An element-style Details wrapper
+must contain `<AgentSlot />`, not a second `AgentRunLayout`: the outer shared layout fills that slot with the persistent agent, evidence and controls.
+This applies to both shapes; an element containing its own layout is not a supported Console contract.
+
+`prompts` accepts `{ id, text, category }`; only supplied categories become Console groups or selector options. Uncategorised prompts stay visible in a neutral `Prompts` group; no category name is invented. `run.hops` is the full reported run
+and `run.shown`/`run.live.shown` its revealed entries. **Step** calls only `live.stepForward` when that reveal is paused with
+another entry. `run.JsonView` renders redacted headers, claims and request/response evidence; masked tokens are never invented.
+The primary workspace is one Agent and one shared Decision panel. Supply the lab's existing `decision` record as `run.decision`; Console never derives a separate verdict or invents one before a run supplies it. Preset prompts, revealed Agent Activity, Token chain and the optional request-flow diagram are collapsed supporting disclosures underneath. The full Agent + Evidence Details contract is unchanged.
+`classic` is optional and retains `ConsumerViews` for a lab that already shipped it. Console markup and `console.css` stay vendored
+byte-for-byte; a lab never adds its own Console JSX or stylesheet.
+
+Every lab supplies an `intro` object to explain its own use case: `title`, `summary`, `steps` (`label`/`text`), `apis` (`term`/`description`), and optionally `help` (`href`/`label`). `intro.node(actorId)` supplies a node's plain-language tooltip and `intro.step(hop)` a trace subtitle. The API guide is collapsed by default. This is presentation only: hops, requests, responses, tokens and navigation still come from the lab unchanged. `intro` may be omitted only while an older lab is being converted.
+
+### Retained Classic / consumer view
+
+The retained Classic view still uses the original consumer contract below.
 
 Spec: `docs/specs/2026-12-07-consumer-first-standard.md`; build handoff: `docs/HANDOFF-2026-12-07-consumer-agent-ui.md`. The page opens on the lab's **site**
 with the ONE agent in a corner panel; **Expand** gives the full page; **Show details** gives today's Agent + Evidence page on the same conversation and run.
@@ -87,7 +120,7 @@ import useChatResume from "./agent-run/useChatResume.js";
 import { site } from "./site.js";
 
 useChatResume({ labId: LAB_ID, turns, setTurns, mode, modeKnown: infoLoaded, rebuild: (turn, { noHold }) => rerunInPlace(turn, { noHold }) }); // modeKnown once /api/info answered; Mock only; Real never re-runs
-// rebuild is never handed a turn that was on hold (any held step with no hitl-receipt after it), pending, in error or still working. noHold is
+// rebuild is never handed a turn that was on hold (any held, obligation or held-tool step with no ok hitl-receipt after it, even under a PERMIT outcome; a held receipt is a pending approval and answers nothing), pending, in error or still working. noHold is
 // true only for a turn whose hold was answered: rebuild it from its final result (its steps and reply after approval), never by running up to
 // the hold again. noHold false means the turn never held, so a plain re-run is right.
 const agentEl = <AgentColumn agent={...} turns={turns} live={live} composer={...} /* starter, picker, renderTurn as today */ />;

@@ -168,30 +168,38 @@ export default function App() {
   const waiting = Boolean(key) && (shown >= transcript.length || key === openKey);
   const say = talk ? talk.filter((t) => t.for.includes(sc?.group)) : [];
 
+  const shellBar = {
+    brand: { mark: "EL", name: "MCP Elicitation LAB" },
+    nav: { items: [{ id: "agent", label: "Agent run" }, { id: "scenarios", label: "Scenarios" }], current: tab },
+    mode: { value: mode, onChange: chooseMode, realAvailable: info ? info.realAvailable : null, realHint: info?.realReason || LIVE_FALLBACK },
+    theme: { value: theme, onChange: pickTheme },
+    fontSize: { value: fontStep, onChange: setFontStep },
+    present: { active: presenter, onToggle: () => setPresenter((v) => !v), label: "Presenter (P)" },
+    talkTrack: { active: talkOpen, onToggle: () => setTalkOpen((v) => !v) },
+    help: { onClick: () => setHelpOpen(true), title: "What this lab is, and what is simulated" },
+    version: LAB_VERSION,
+    onReset,
+    extra: {
+      node: <>
+        <ShelfLink headers={() => ({ "x-workspace": workspaceId() })} />
+        <VerifyMark id="mcp-elicitation-lab" headers={() => ({ "x-workspace": workspaceId() })} />
+      </>,
+      sheet: <>
+        <ShelfLink headers={() => ({ "x-workspace": workspaceId() })} />
+        <VerifyMark id="mcp-elicitation-lab" headers={() => ({ "x-workspace": workspaceId() })} />
+      </>,
+    },
+  };
   return (
     <div className={`app${presenter ? " app--presenter" : ""}`} data-testid="app">
-      <ShellBar
-        brand={{ mark: "EL", name: "MCP Elicitation LAB" }}
-        nav={{ items: [{ id: "agent", label: "Agent run" }, { id: "scenarios", label: "Scenarios" }], current: tab }}
-        mode={{ value: mode, onChange: chooseMode, realAvailable: info ? info.realAvailable : null, realHint: info?.realReason || LIVE_FALLBACK }}
-        theme={{ value: theme, onChange: pickTheme }}
-        fontSize={{ value: fontStep, onChange: setFontStep }}
-        present={{ active: presenter, onToggle: () => setPresenter((v) => !v), label: "Presenter (P)" }}
-        talkTrack={{ active: talkOpen, onToggle: () => setTalkOpen((v) => !v) }}
-        help={{ onClick: () => setHelpOpen(true), title: "What this lab is, and what is simulated" }}
-        version={LAB_VERSION}
-        onReset={onReset}
-        extra={<>
-          <ShelfLink headers={() => ({ "x-workspace": workspaceId() })} />
-          <VerifyMark id="mcp-elicitation-lab" headers={() => ({ "x-workspace": workspaceId() })} />
-        </>}
-      />
-
+      {tab !== "scenarios" && <AgentRunTab resetKey={resetKey} modeChanged={acceptMode} runActive={setAgentRunActive} shellBar={shellBar} />}
+      {tab === "scenarios" && <>
+      <ShellBar {...shellBar} extra={shellBar.extra.node} />
       <main id="main">
-        <h1 className="sr-only">MCP Elicitation LAB: {tab === "agent" ? "Agent run" : "Scenarios"}</h1>
+        <h1 className="sr-only">MCP Elicitation LAB: Scenarios</h1>
         {liveMsg && <p className="field-error" role="status" data-testid="live-refusal">{liveMsg}</p>}
         <p className="sr-only" role="status" aria-live="polite">{resetMsg}</p>
-        {tab === "scenarios" ? (
+        {(
           <>
             {!presenter && <p className="intro">An MCP server in the middle of a tool call needs more from the person. It asks the client, in <strong>form</strong> mode or <strong>URL</strong> mode, and the person can accept, decline or cancel. Pick a scenario, change what the client declares, and watch the messages, the dialog and the rules.</p>}
 
@@ -242,10 +250,9 @@ export default function App() {
             {!presenter && <TalkTrack talk={talk} />}
             {!presenter && <SpecPanel spec={spec} />}
           </>
-        ) : (
-          <AgentRunTab resetKey={resetKey} modeChanged={acceptMode} runActive={setAgentRunActive} />
         )}
       </main>
+      </>}
       <TalkTrackDialog isOpen={talkOpen} onClose={() => setTalkOpen(false)} talk={talk ?? []} />
       {/* A run on screen owns the page (2026-12-05): a mid-run Mock|Real switch must not pop the
           full-screen modal over the demo. The mode still switches; the modal explains itself the

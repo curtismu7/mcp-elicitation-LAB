@@ -35,6 +35,7 @@ describe("Agent + Evidence real reveal integration", () => {
       if (path === "/api/runs/resume-run/respond") { completed = true; return { ok: true, json: async () => DONE }; }
       throw new Error(`unexpected request: ${path}`);
     }));
+    sessionStorage.setItem("agentRun.console:mcp-elicitation-lab", JSON.stringify("details"));
     render(<AgentRunTab />);
     const input = screen.getByTestId("composer-input");
     fireEvent.change(input, { target: { value: "Show my trip" } });
