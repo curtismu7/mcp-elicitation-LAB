@@ -1,8 +1,8 @@
 # Agent + Decision Console wiring
 
-**Status:** wired for draft review against kit `9185a3135dfdb377d889dfed9cecb57831e2dbf7`; PR remains draft until AI-DEMO-Standalone #1162 merges and the kit is re-pinned. **Owner:** curtismu7
+**Status:** wired and browser-verified for draft review against repaired kit `04014f4cd4fced8983e17cdf6b520637ce47b597`; PR remains draft until AI-DEMO-Standalone #1162 merges and the kit is re-pinned. **Owner:** curtismu7
 
-This file originally described data preparation while `ConsoleViews` was unpublished. It is updated to record the completed wiring. The owner's 2026-12-08 Agent + Decision standard supersedes the earlier four-column plan; AI-DEMO-Standalone `docs/specs/2026-12-08-agent-decision-console.md` at kit commit `9185a3135dfdb377d889dfed9cecb57831e2dbf7` is the governing spec. Full Details and criteria 24–28 are unchanged.
+This file originally described data preparation while `ConsoleViews` was unpublished. It is updated to record the completed wiring. The owner's 2026-12-08 Agent + Decision standard supersedes the earlier four-column plan; AI-DEMO-Standalone `docs/specs/2026-12-08-agent-decision-console.md` at kit commit `04014f4cd4fced8983e17cdf6b520637ce47b597` is the governing spec. Full Details and criteria 24–28 are unchanged.
 
 ## Goal
 
@@ -11,7 +11,7 @@ Open Agent run on the shared Agent + Decision `ConsoleViews`. Use the same persi
 ## Acceptance criteria (each one a runnable check)
 
 1. The five existing prompts remain verbatim, in their two groups; each maps only to its declared existing scenario. Unknown or ambiguous text sends no request.
-2. The lab vendors the complete kit byte for byte from `9185a3135dfdb377d889dfed9cecb57831e2dbf7`, including its required full story and updated TopMenu files. A pin test identifies that exact canonical commit.
+2. The lab vendors the complete kit byte for byte from `04014f4cd4fced8983e17cdf6b520637ce47b597`, including its required full story and updated TopMenu files. A pin test identifies that exact canonical commit.
 3. Console is the default; `?details=1` opens unchanged Details, and the lab-keyed session remembers the choice. There is no new Classic view. Exactly one shared ShellBar appears in either view.
 4. The one decision object supplied to Details EvidenceColumn is also `ConsoleViews.run.decision`. Before a run there is no verdict; allowed and refused outcomes retain their existing words and text.
 5. Console/Details switches preserve the exact agent and draft and send no new run POST. Step calls only the existing reveal controller. Supporting prompts, trace, tokens and optional flow are collapsed.
@@ -29,14 +29,18 @@ Open Agent run on the shared Agent + Decision `ConsoleViews`. Use the same persi
 - Start over/header Reset while mode selection, start or answer requests are unresolved: invalidate the old operation so it cannot restore or clear newer work. Regressions cover successful answers and late failures after newer work.
 - The Decision appears only after the reveal controller has completed every recorded hop; an unrecorded transport error stays in chat and never invents a run Decision. A recorded malformed terminal response keeps its error Decision after reveal.
 
-## Shared-kit findings (2026-12-08 independent review)
+## Shared-kit findings and repair evidence (2026-12-08 independent review)
 
-- **BLOCKED: shared kit, no-Classic URL/session/environment startup values.** With `classic` omitted, `?classic=1`, `?full=1`, `?consumer=1`, stored `"classic"`, or `VITE_START_VIEW=classic` still enters the optional `ConsumerViews` route rather than Console. A no-Classic fallback and regression belong in `shared/agent-run/ConsoleViews.jsx` / `useStartView.js`; this lab must not edit its pin.
-- **BLOCKED: shared kit, partial-reveal token-empty wording.** Canonical 9185a313 derives the empty-token message from the complete hop list, so a partially revealed run can prematurely say "This run carries no tokens." The newer uncommitted canonical worktree already has an honest "No token has been revealed yet." state and tests; the lab needs that committed and re-vendored rather than a local override.
+The original exact-diff reviewer returned REQUEST CHANGES for three findings in kit `9185a313`: no-Classic startup fallback, misleading partial-reveal token-empty wording, and a 375px parked form whose Submit/Decline/Cancel controls Decision intercepted. It found no additional concrete lab-owned regression.
 
-- **BLOCKED: shared kit, 375px parked form is not contained in Console.** Fresh Chromium evidence at 375px: `.console-chat` is 520px high while `.agentcol__dock` is 916.656px; `.agentcol__beat` has no mobile overflow cap. Its form overflows onto the following `.console-decision`, which paints over Submit/Decline/Cancel and intercepts pointer input. The same parked form in unchanged Details accepts successfully at 375px. The owning fix is in shared `agent-run.css` / `console.css` (for example, mobile dock/beat scrolling), not a lab override.
+The canonical repair on #1162 adds availability-aware startup selection, retains the reveal-state token wording, and gives Chat definite stacked rows and a scrollable agent dock. Review of that repair also identified a late-arriving Classic availability case; its follow-up keeps the current outer view and Story state consistent until the visitor explicitly chooses Classic. The final kit pin below records the reviewed result; no vendored file was edited only in this lab.
 
-The full exact-diff reviewer returned REQUEST CHANGES for all three shared-kit findings (P1 mobile containment; P2 no-Classic fallback and partial-reveal wording). It found no additional concrete lab-owned regression. The first two remain open at this pin; token wording has an uncommitted canonical solution. The mobile finding was reproduced in a fresh no-env browser at kit 9185a313. None authorizes either a vendored patch or a lab-specific substitute.
+Fresh no-env Chromium checks verified the disproved blockers rather than relying on Details as alternate evidence:
+
+- `?classic=1`, `?full=1`, `?consumer=1` and persisted `"classic"` open Console; `?details=1` retains Details; each route has one ShellBar.
+- At 375px, Chat remains 520px high, the parked form's existing dock is its bounded vertical scrollport, and each real accept, decline and cancel button owns its pointer hit point before producing its existing terminal outcome.
+- The 1600px/375px light/dark matrix passed **132/132 checks**: all five prompt routes, unchanged Details, shared draft/decision state, exact 80-character recorded note, no document overflow, browser errors or off-origin requests.
+- Regression tests distinguish an unfinished token-free reveal (`No token has been revealed yet.`) from a completed token-free run (`This run carries no tokens.`).
 
 ## Out of scope
 

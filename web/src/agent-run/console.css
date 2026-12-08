@@ -202,7 +202,10 @@
 }
 @media (max-width: 1100px) {
   .console-view { max-width: calc(1600px + 20px); }
-  .console-grid { grid-template-columns: minmax(0, 1fr); height: auto; max-height: none; min-height: 0; overflow: visible; }
+  .console-grid { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; height: auto; max-height: none; min-height: 0; overflow: visible; }
+  /* An auto-sized row otherwise lets a parked form paint beneath Decision. The existing dock becomes the form's scrollport. */
+  .console-agent .agentcol__body { flex: 1 1 0; }
+  .console-agent .agentcol__dock { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
   .console-grid > section + section { border-left: 0; border-top: 1px solid var(--console-border); }
   .console-side { max-height: 520px; }
   .console-chat { height: 560px; flex: none; }

@@ -14,28 +14,29 @@ import Decision from "./Decision";
 import "./console.css";
 
 export const consoleViewKey = (labId) => `agentRun.console:${labId}`;
-export function startConsoleViewOf(labId, env, search = globalThis.location?.search || "") {
+export function startConsoleViewOf(labId, env, search = globalThis.location?.search || "", hasClassic = true) {
+  const valid = (next) => next !== "classic" || hasClassic;
   try {
     const q = new URLSearchParams(search);
     if (q.has("details")) return "details";
-    if (q.has("classic") || q.has("full") || q.has("consumer")) return "classic";
+    if (q.has("classic") || q.has("full") || q.has("consumer")) return hasClassic ? "classic" : "console";
   } catch { /* no address bar */ }
   try {
     const stored = sessionStorage.getItem(consoleViewKey(labId));
     const kept = ["console", "details", "classic"].includes(stored) ? stored : JSON.parse(stored || "null");
-    if (["console", "details", "classic"].includes(kept)) return kept;
+    if (["console", "details", "classic"].includes(kept) && valid(kept)) return kept;
   } catch { /* no storage, or an older plain-text value */ }
-  return ["console", "details", "classic"].includes(env) ? env : "console";
+  return ["console", "details", "classic"].includes(env) && valid(env) ? env : "console";
 }
-function useConsoleView(labId) {
+function useConsoleView(labId, hasClassic) {
   const [view, setView] = useState(() => {
-    try { return startConsoleViewOf(labId, import.meta.env?.VITE_START_VIEW); } catch { return startConsoleViewOf(labId); }
+    try { return startConsoleViewOf(labId, import.meta.env?.VITE_START_VIEW, globalThis.location?.search || "", hasClassic); } catch { return startConsoleViewOf(labId, undefined, "", hasClassic); }
   });
   const go = useCallback((next) => {
-    if (!["console", "details", "classic"].includes(next)) return;
+    if (!["console", "details", "classic"].includes(next) || (next === "classic" && !hasClassic)) return;
     setView(next);
     try { sessionStorage.setItem(consoleViewKey(labId), JSON.stringify(next)); } catch { /* this page only */ }
-  }, [labId]);
+  }, [labId, hasClassic]);
   return [view, go];
 }
 
@@ -168,7 +169,7 @@ function Console({ prompts, busy, onAsk, agent, labId, run, graph, intro }) {
         </details>
         <details className="console-support__panel console-tokens" aria-label="Active Tokens">
           <summary><span>Token chain <span className="console-count" aria-label={`${tokenCount} active tokens`}>{tokenCount}</span></span><small>{run?.mode === "mock" ? "MOCK · " : ""}Only tokens actually carried</small></summary>
-          <div className="console-panel-body">{!tokenCount ? <p className="console-empty" data-testid="tokens-empty">{hops.length ? "This run carries no tokens." : "No token has been carried yet. Nothing is fabricated for an empty run."}</p> : <ol className="console-token__list">{tokensOf(evidenceHops).map((token) => <ConsolidatedToken key={token.id} token={token} mode={run?.mode} JsonView={run?.JsonView} onPop={() => selectTokenId(token.id)} />)}</ol>}</div>
+          <div className="console-panel-body">{!tokenCount ? <p className="console-empty" data-testid="tokens-empty">{!hops.length ? "No token has been carried yet. Nothing is fabricated for an empty run." : run?.live && !run.live.done ? "No token has been revealed yet." : "This run carries no tokens."}</p> : <ol className="console-token__list">{tokensOf(evidenceHops).map((token) => <ConsolidatedToken key={token.id} token={token} mode={run?.mode} JsonView={run?.JsonView} onPop={() => selectTokenId(token.id)} />)}</ol>}</div>
         </details>
         <details className="console-support__panel console-diagram" aria-label="Request flow">
           <summary><span>Request flow</span><small>See who talked to whom</small></summary>
@@ -192,7 +193,7 @@ function ownsLayout(root) {
 // classic: { site, prompts, user, greeting, story } reuses ConsumerViews unchanged, for a lab that already has it.
 export default function ConsoleViews({ labId, prompts = [], busy = false, onAsk, shellBar = {}, agent, layoutProps = {}, details, overlays = null, run = {}, graph, intro, classic = null }) {
   if (details && typeof details !== "function" && ownsLayout(details)) throw new Error("ConsoleViews element details must wrap <AgentSlot />, not own an AgentRunLayout");
-  const [view, go] = useConsoleView(labId);
+  const [view, go] = useConsoleView(labId, Boolean(classic));
   const [rememberedClassic, setClassicView] = useStartView(labId);
   const classicView = rememberedClassic === "full" ? "full" : "site";
   const manualStoryView = useRef(null);
@@ -236,9 +237,9 @@ export default function ConsoleViews({ labId, prompts = [], busy = false, onAsk,
   const layout = <AgentRunLayout {...layoutProps} labId={layoutProps.labId ?? labId} evidence={view === "details" ? layoutProps.evidence : null}
     agent={placedAgent} />;
   // One provider/layout tree persists across every view. ConsumerViews changes only the supplied page; AgentColumn keeps its consumer context and draft.
-  return <AgentSlotProvider value={host}><ConsumerViews {...classic} onSlotHost={setHost} onClassicOpen={registerClassicOpen} consumerView={view === "classic" ? classicView : "site"} labId={classic?.labId ?? labId} shellBar={{ ...shellBar, extra: null }} agentSlot={slot}
+  return <AgentSlotProvider value={host}><ConsumerViews {...classic} onSlotHost={setHost} onClassicOpen={registerClassicOpen} consumerView={view === "classic" ? classicView : view} labId={classic?.labId ?? labId} shellBar={{ ...shellBar, extra: null }} agentSlot={slot}
     onShowDetails={() => go("details")} onClassicView={(next) => { if (storyRequested) manualStoryView.current = next; setClassicView(next); }} autoStory={auto} showChrome={false} shellSwitch={extra} busy={busy} onAsk={onAsk} overlays={overlays}
-    externalLayout={layout} externalPage={view === "classic" ? null : <>
+    externalLayout={layout} externalPage={classic && view === "classic" ? null : <>
       {view === "console" ? <Console prompts={prompts} busy={busy} onAsk={onAsk} labId={labId} agent={slot} run={run} graph={graph} intro={intro} />
         : (typeof details === "function" ? details(slot) : details)}
     </>} /></AgentSlotProvider>;

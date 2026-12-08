@@ -85,6 +85,41 @@ describe("29.1-29.3: one persistent agent, Console default, one shell", () => {
     expect(startViewOf("/console-test/", "site")).toBe("site");
   });
 
+  test.each([
+    ["?classic=1", undefined], ["?full=1", undefined], ["?consumer=1", undefined], ["", "classic"], ["", "full"], ["", "consumer"],
+  ])("legacy startup %s falls back to Console when the lab has no Classic view", (search, env) => {
+    window.history.replaceState(null, "", `/console-test/${search}`);
+    fixture({ classic: null });
+    expect(screen.getByTestId("console-view")).toBeTruthy();
+    expect(screen.queryByText("The preserved site.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Classic view" })).toBeNull();
+    expect(startConsoleViewOf("/console-test/", env, search, false)).toBe("console");
+    if (search) expect(startConsoleViewOf("/console-test/", env, search, true)).toBe("classic");
+  });
+
+  test("remembered Classic falls back to Console only when no Classic view exists", () => {
+    sessionStorage.setItem("agentRun.console:/console-test/", JSON.stringify("classic"));
+    fixture({ classic: null });
+    expect(screen.getByTestId("console-view")).toBeTruthy();
+    expect(startConsoleViewOf("/console-test/", undefined, "", false)).toBe("console");
+    sessionStorage.setItem("agentRun.console:/console-test/", JSON.stringify("details"));
+    cleanup();
+    fixture({ classic: null });
+    expect(screen.getByTestId("unchanged-details")).toBeTruthy();
+  });
+
+  test("late Classic availability preserves Console until the visitor explicitly opens Classic", () => {
+    const first = fixture({ classic: null });
+    expect(screen.getByTestId("console-view")).toBeTruthy();
+    first.result.rerender(<ConsoleViews {...first} classic={{ site: classicSite, prompts: classicPrompts }} />);
+    expect(screen.getByTestId("console-view")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Classic view" })).toBeTruthy();
+    expect(document.querySelector(".ca-view").getAttribute("data-ca-view")).toBe("console");
+    fireEvent.click(screen.getByRole("button", { name: "Classic view" }));
+    expect(screen.getByText("The preserved site.")).toBeTruthy();
+    expect(document.querySelector(".ca-view").getAttribute("data-ca-view")).toBe("site");
+  });
+
   test("Show details, back and Classic preserve the exact agent node and its draft without sending", () => {
     const f = fixture();
     const draft = screen.getByLabelText("Persistent draft");
@@ -470,6 +505,7 @@ describe("29.4-29.7: run-backed diagram, prompts, trace, tokens and Step", () =>
     expect(screen.queryByTestId("console-trace-2")).toBeNull();
     expect(screen.queryByRole("button", { name: /Expand access token/ })).toBeNull();
     expect(within(screen.getByRole("group", { name: "Active Tokens" })).getByLabelText("0 active tokens")).toBeTruthy();
+    expect(screen.getByTestId("tokens-empty").textContent).toBe("No token has been revealed yet.");
     fireEvent.click(within(screen.getByTestId("console-trace-1")).getByRole("button", { name: /Expand step 1/ }));
     expect(screen.getByRole("button", { name: "Next step" })).toBeDisabled();
     expect(screen.queryByText(/audience not allowed/)).toBeNull();
@@ -484,6 +520,22 @@ describe("29.4-29.7: run-backed diagram, prompts, trace, tokens and Step", () =>
     expect(step.title).toMatch(/held|approval/i);
     fireEvent.click(step);
     expect(f.run.live.stepForward).not.toHaveBeenCalled();
+  });
+
+  test("only a fully revealed token-free run says that it carries no tokens", () => {
+    const f = fixture({ run: fixtureRun({ hops: [hops[0]], shown: [], live: { shown: [], done: false, playing: false, held: false, stepForward: vi.fn() } }) });
+    expect(screen.getByTestId("tokens-empty").textContent).toBe("No token has been revealed yet.");
+    f.result.rerender(<ConsoleViews {...f} run={{ ...f.run, shown: [hops[0]], live: { shown: [hops[0]], done: true, playing: false, stepForward: vi.fn() } }} />);
+    expect(screen.getByTestId("tokens-empty").textContent).toBe("This run carries no tokens.");
+  });
+
+  test("mobile Console keeps its chat row and parked-form dock bounded instead of letting Decision overlay its actions", () => {
+    fixture({ agent: <AgentColumn agent={{ name: "Mobile agent" }} beat={<form><input aria-label="Required note" /><button type="submit">Submit (accept)</button></form>} composer={{ kind: "chat", onSubmit: vi.fn() }} /> });
+    const consoleCss = readFileSync(join(process.cwd(), "src/agent-run/console.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, " ").replace(/\s+/g, " ");
+    expect(consoleCss).toContain(".console-grid { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto;");
+    expect(consoleCss).toContain(".console-agent .agentcol__body { flex: 1 1 0; }");
+    expect(consoleCss).toContain(".console-agent .agentcol__dock { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }");
+    expect(screen.getByRole("button", { name: "Submit (accept)" }).closest(".agentcol__dock")).toBeTruthy();
   });
 
   test("collapsed trace and token rows keep their pop-out buttons outside the hidden disclosure", () => {
