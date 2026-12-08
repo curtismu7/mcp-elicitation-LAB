@@ -119,7 +119,7 @@ describe("chat-first: the agent is the landing view (criterion 21)", () => {
     expect(screen.queryByTestId("composer-input")).toBeNull(); // the scenarios page has no chat composer
   });
 
-  it("criterion 2: greeting, composer, no Run button, three prompts as chips", async () => {
+  it("criterion 2: greeting, composer, no Run button, all prompts only in the drop-down", async () => {
     mockApi();
     render(<App />);
     await ready();
@@ -129,9 +129,15 @@ describe("chat-first: the agent is the landing view (criterion 21)", () => {
     expect(screen.getByTestId("composer-send")).toBeInTheDocument();
     for (const view of ["sequence", "reel", "topology", "tokens", "flow"]) expect(screen.getByTestId(`evtab-${view}`)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^run\b/i })).toBeNull();
-    for (const words of ["Show my trip", "Store my API key", "Replay that credential"]) {
-      expect(screen.getAllByText(new RegExp(words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i")).length).toBeGreaterThan(0);
+    expect(screen.queryByTestId("wtt")).toBeNull();
+    expect(screen.queryByTestId("wtt-stops")).toBeNull();
+    const select = screen.getByRole("combobox", { name: "All prompts" });
+    for (const words of ["Show my trip", "Store my API key", "Replay that credential an hour later", "Ask me for my password in a form", "Ask for URL mode with a form-only client"]) {
+      expect(screen.getByRole("option", { name: words })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: words })).toBeNull();
     }
+    fireEvent.change(select, { target: { value: "form-accept-real" } });
+    await waitFor(() => expect(screen.getByTestId("turn")).toHaveTextContent("Show my trip"));
   });
 
   it("criterion 3: 'Show my trip' parks at the real elicitation; the chat shows the form; answering completes the turn", async () => {

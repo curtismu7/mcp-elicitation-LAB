@@ -216,13 +216,11 @@ export default function AgentRunTab({ resetKey = 0, modeChanged = async () => {}
   useEffect(() => { runActive(Boolean(run) || Boolean(last?.working) || busy); return () => runActive(false); }, [run, last, busy, runActive]);
   const hops = run ? hopsOf(run) : [];
 
-  const chips = [
-    { id: "form-accept-real", text: promptOf({ id: "form-accept-real" }) },
-    { id: "url-create-real", text: promptOf({ id: "url-create-real" }) },
-    { id: "bad-leaky-url-real", text: promptOf({ id: "bad-leaky-url-real" }), stops: true },
-  ];
   const pickerGroups = [
-    { label: "Runs here", items: chips.map((c) => ({ id: c.id, text: c.text, onPick: () => say(c.text) })) },
+    { label: "Runs here", items: ["form-accept-real", "url-create-real", "bad-leaky-url-real"].map((id) => {
+      const text = promptOf({ id });
+      return { id, text, onPick: () => say(text) };
+    }) },
     { label: "Try a case that stops", items: [
       { id: "bad-password-real", text: promptOf({ id: "bad-password-real" }), onPick: () => say(promptOf({ id: "bad-password-real" })) },
       { id: "form-only-refusal-real", text: promptOf({ id: "form-only-refusal-real" }), onPick: () => say(promptOf({ id: "form-only-refusal-real" })) },
@@ -239,7 +237,6 @@ export default function AgentRunTab({ resetKey = 0, modeChanged = async () => {}
         turns={turns}
         scrollKey={last?.id}
         beat={parked ? <div className="chat-elicit" data-testid="chat-elicit"><ClientDialog pending={parked.pending} onRespond={(action, content) => answer(action, content)} busy={busy} /></div> : null}
-        chips={{ label: "What to type", items: chips.map((c) => ({ id: c.id, text: c.text, stops: Boolean(c.stops), onPick: () => say(c.text) })) }}
         picker={{ heading: "All prompts", label: "All prompts", groups: pickerGroups }}
         composer={{ kind: "chat", onSubmit: say, running: working, maxLength: 400, placeholder: "Type what the passenger would say" }}
       />}
