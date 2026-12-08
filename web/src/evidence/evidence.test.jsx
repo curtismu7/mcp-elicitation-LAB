@@ -177,7 +177,7 @@ describe("sequence view", () => {
     try {
       const title = "A deliberately long request label that must not overlap the neighbouring actor box";
       for (const [from, to] of [["browser", "bff"], ["bff", "browser"]]) {
-        const { unmount } = render(<SequenceView hops={[{ n: 1, from, to, title, verdict: "ok" }]} selected={null} onSelect={() => {}} />);
+        const { unmount } = render(<SequenceView hops={[{ n: 1, from, to, title, verdict: "ok" }]} castHops={[{ from: "browser", to: "bff", title: "Lane order" }]} selected={null} onSelect={() => {}} />);
         const textLength = 300;
         const measuredWidth = textLength + 20; // .sq-al has 10 units of horizontal padding on each side
         document.querySelector(".sq-al").getComputedTextLength = () => textLength;
