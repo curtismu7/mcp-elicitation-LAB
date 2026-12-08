@@ -38,6 +38,7 @@ import { clearChat } from "./chatResume";
 //              { kind: "chat", value, onChange, onSubmit(), running, placeholder }       controlled
 //              { kind: "run", onSubmit(), running, disabled, disabledReason, label }      one Run button (testers and tools with no agent); say WHY it is off in disabledReason
 //   composer.inputId  the input's id (default "composer-input"); give each column its own when a page has two
+//   composer.pickerRef  receives { fill(text) }; picker.fillInput calls it, putting a chosen prompt in the input without sending
 //   onStartOver, denyHeld, heldAt   Start over (criterion 25); AgentRunLayout's props win. See AgentRunLayout.jsx.
 //   renderTurn(turn, { showSteps, thinking, stepsNode, mark })  a lab's own turn (kit round 6): the column decides, the turn only draws.
 //              showSteps  "Show each step" is on; thinking  this turn is still working (its run pending or still being revealed): hold the
@@ -133,6 +134,11 @@ function Composer({ composer, turns, inputRef, beatOpen = false, blockedReason =
   const [own, setOwn] = useState("");
   const [pos, setPos] = useState(null); // null: a fresh draft; a number: the prompt from history being shown
   const draft = useRef("");
+  useEffect(() => {
+    if (!composer.pickerRef) return undefined;
+    composer.pickerRef.current = { fill(value) { setPos(null); draft.current = value; setText(value); } };
+    return () => { composer.pickerRef.current = null; };
+  });
   const own_ = useRef(null);
   const input = inputRef || own_;
   const inputId = composer.inputId || "composer-input"; // two agent columns on one page pass different ids
@@ -205,7 +211,7 @@ function Composer({ composer, turns, inputRef, beatOpen = false, blockedReason =
 }
 
 const BROWSE_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"]);
-function Picker({ picker, used, busy, focusInput }) {
+function Picker({ picker, used, busy, focusInput, fillInput }) {
   const groups = (picker.groups || []).map((g) => ({ ...g, items: (g.items || []).filter((i) => i && i.id != null) })).filter((g) => g.items.length > 0);
   const hintId = useId();
   const lastKey = useRef({ k: "", at: 0 });
@@ -213,7 +219,7 @@ function Picker({ picker, used, busy, focusInput }) {
   if (!groups.length) return null;
   const seen = new Set(used.map(norm));
   const find = (id) => groups.flatMap((g) => g.items).find((i) => String(i.id) === String(id));
-  const send = (hit) => { setPending(null); if (hit && typeof hit.onPick === "function") { hit.onPick(); if (focusInput) focusInput(); } };
+  const send = (hit) => { setPending(null); if (picker.fillInput && hit) { fillInput?.(hit.text); return; } if (hit && typeof hit.onPick === "function") { hit.onPick(); if (focusInput) focusInput(); } };
   const change = (e) => {
     const el = e.target;
     const hit = find(el.value);
@@ -243,7 +249,7 @@ function Picker({ picker, used, busy, focusInput }) {
           </optgroup>
         ))}
       </select>
-      <span id={hintId} className="wtt__hint" role="status" data-testid="wtt-hint">{chosen ? `Press Enter to run "${chosen.text}", Escape to cancel.` : ""}</span>
+      <span id={hintId} className="wtt__hint" role="status" data-testid="wtt-hint">{chosen ? `Press Enter to ${picker.fillInput ? "choose" : "run"} "${chosen.text}", Escape to cancel.` : ""}</span>
     </div>
   );
 }
@@ -504,6 +510,21 @@ export default function AgentColumn({ agent, status = "ready", now: nowProp, bea
     hadBeat.current = open;
   }, [Boolean(beat)]);
   const focusInput = () => { if (inputRef.current) inputRef.current.focus(); };
+  const fillPicker = useRef(null);
+  const fillInput = (text) => {
+    // A picker is before the composer, so on the very first pick its effect has not published
+    // the setter yet. Controlled composers already have onChange; fall back to the DOM setter,
+    // including React's value tracker and a real input event.
+    if (fillPicker.current) fillPicker.current.fill(text);
+    else if (composer?.onChange) composer.onChange(text);
+    else if (inputRef.current) {
+      const proto = Object.getPrototypeOf(inputRef.current);
+      const desc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value") || Object.getOwnPropertyDescriptor(proto, "value");
+      desc?.set?.call(inputRef.current, text);
+      inputRef.current.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    focusInput();
+  };
 
   // Criterion 25: "Show each step" (remembered per lab; on while Story runs, without overwriting the choice) and Start over.
   const labId = foldContext.labId;
@@ -648,8 +669,8 @@ export default function AgentColumn({ agent, status = "ready", now: nowProp, bea
         )}
         {panel && <div className="agentcol__panel" data-testid="agent-panel-slot">{panel}</div>}
         {foot ? <div className="agentcol__foot">{foot}</div> : chips && chips.items.length > 0 && <Chips chips={chips} used={used} busy={promptsBusy} focusInput={composer && composer.kind !== "run" ? focusInput : null} />}
-        {picker && <Picker picker={picker} used={used} busy={promptsBusy} focusInput={composer && composer.kind !== "run" ? focusInput : null} />}
-        {composer && <div className="agentcol__compose"><Composer composer={composer} turns={turns} inputRef={inputRef} beatOpen={Boolean(beat)} blockedReason={modalWhy} /></div>}
+        {picker && <Picker picker={picker} used={used} busy={promptsBusy} focusInput={composer && composer.kind !== "run" ? focusInput : null} fillInput={fillInput} />}
+        {composer && <div className="agentcol__compose"><Composer composer={{ ...composer, pickerRef: fillPicker }} turns={turns} inputRef={inputRef} beatOpen={Boolean(beat)} blockedReason={modalWhy} /></div>}
       </div>
     </section>
   );

@@ -136,8 +136,26 @@ describe("chat-first: the agent is the landing view (criterion 21)", () => {
       expect(screen.getByRole("option", { name: words })).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: words })).toBeNull();
     }
+    queue.runs = [DONE()];
+    mockApi();
     fireEvent.change(select, { target: { value: "form-accept-real" } });
+    await waitFor(() => expect(screen.getByTestId("composer-input")).toHaveValue("Show my trip"));
+    expect(screen.getByTestId("composer-input")).toHaveFocus();
+    expect(screen.queryByTestId("turn")).toBeNull();
+    expect(calls.filter((c) => c.url === "/api/runs")).toHaveLength(0);
+    await type(" please"); // the selected text is still a draft, not a canned command
+    expect(screen.getByTestId("composer-input")).toHaveValue("Show my trip please");
+    expect(calls.filter((c) => c.url === "/api/runs")).toHaveLength(0);
+    fireEvent.click(screen.getByTestId("composer-send"));
     await waitFor(() => expect(screen.getByTestId("turn")).toHaveTextContent("Show my trip"));
+    await waitFor(() => expect(screen.getByTestId("composer-input")).toHaveValue(""));
+    expect(screen.queryByTestId("wtt-label")).toBeNull();
+    expect(screen.queryByTestId("wtt-stops-label")).toBeNull();
+    expect(screen.queryByTestId("wtt-show-all")).toBeNull();
+    for (const words of ["Show my trip", "Store my API key", "Replay that credential an hour later", "Ask me for my password in a form", "Ask for URL mode with a form-only client"]) {
+      expect(screen.getByRole("option", { name: words })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: words })).toBeNull();
+    }
   });
 
   it("criterion 3: 'Show my trip' parks at the real elicitation; the chat shows the form; answering completes the turn", async () => {

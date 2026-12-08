@@ -237,7 +237,7 @@ export default function AgentRunTab({ resetKey = 0, modeChanged = async () => {}
         turns={turns}
         scrollKey={last?.id}
         beat={parked ? <div className="chat-elicit" data-testid="chat-elicit"><ClientDialog pending={parked.pending} onRespond={(action, content) => answer(action, content)} busy={busy} /></div> : null}
-        picker={{ heading: "All prompts", label: "All prompts", groups: pickerGroups }}
+        picker={{ heading: "All prompts", label: "All prompts", fillInput: true, groups: pickerGroups }}
         composer={{ kind: "chat", onSubmit: say, running: working, maxLength: 400, placeholder: "Type what the passenger would say" }}
       />}
       evidence={<EvidenceColumn
