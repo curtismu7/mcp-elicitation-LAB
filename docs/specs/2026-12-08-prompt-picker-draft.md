@@ -8,9 +8,12 @@ In MCP Elicitation LAB's Agent chat, remove the duplicated prompt buttons and he
 
 ## Acceptance criteria
 
-1. Initially and after runs, the chat shows one canned-prompt control: All prompts. No What to type, Try next, Try a case that stops, Show all or prompt buttons.
+1. Initially and after runs, the chat shows one canned-prompt control: All prompts. No What to type, Try next, Try a case that stops, Show all or prompt buttons. A short **How elicitation works** section above the Agent chat (not in the header) explains form mode, URL mode, the three responses, and continuation of the same tool call.
 2. Selecting a prompt puts its text in the focused message field, resets the dropdown, and sends no API request or chat turn.
 3. Send submits the populated text through the existing real-SDK flow. The dropdown retains all five choices.
+4. Every choice maps to a real scenario; in particular, the fifth sends `form-only-refusal-real`, never the unknown-question reply. The form-only routing restoration is a narrow bug fix within this change.
+5. The old booking form keeps its existing renderer and controls but uses airline booking content: traveller count (labelled **Travelers**), departure date, in-flight preferences and notes for the airline. Mock and real SDK outcomes describe the flight booking.
+6. The lab opts into the shared multi-line composer: a three-row prompt field gives drafts room while Send remains beside the field, visible without scrolling the prompt control. Enter sends; Shift+Enter adds a newline.
 
 ## Unhappy paths
 
@@ -20,7 +23,7 @@ In MCP Elicitation LAB's Agent chat, remove the duplicated prompt buttons and he
 
 ## Out of scope
 
-- Changes to scenarios, the real wire, evidence or other labs.
+- New protocol behavior, scenario ids, form controls, evidence or other labs. The airline wording may change the existing booking tool's data and outcomes, not the wire contract.
 
 ## Protected / must not break
 
@@ -31,5 +34,5 @@ In MCP Elicitation LAB's Agent chat, remove the duplicated prompt buttons and he
 
 - Verify the changed chat test fails before implementation and passes afterward.
 - Run all lab tests and the production build.
-- Browser-check the dropdown-only initial and post-run UI through `https://local.ping-devops.com:8443/mcp-elicitation-lab/`.
+- Browser-check the dropdown-only initial and post-run UI through the shared lab proxy, and complete the airline form in both themes at desktop and phone widths.
 - Independent diff review before merge; merge and deploy only after the owner's approval in conversation.

@@ -29,10 +29,10 @@ for (const sc of scenarios) {
 // Interactive: the run parks, an invalid form is blocked (nothing sent), a valid one resumes it.
 const run = (await api('/api/runs', { scenarioId: 'form-accept' })).body;
 check(run.status === 'awaiting_user' && run.pending?.kind === 'form', 'interactive: the run parks with a form dialog');
-const bad = (await api(`/api/runs/${run.id}/respond`, { action: 'accept', content: { partySize: 99, date: 'tomorrow' } })).body;
-check(bad.status === 'awaiting_user' && bad.pending?.errors?.partySize, 'interactive: an invalid form is blocked and explained');
+const bad = (await api(`/api/runs/${run.id}/respond`, { action: 'accept', content: { travelers: 99, date: 'tomorrow' } })).body;
+check(bad.status === 'awaiting_user' && bad.pending?.errors?.travelers, 'interactive: an invalid form is blocked and explained');
 check(bad.transcript.filter((m) => m.method === 'elicitation/create').length === 1 && !bad.transcript.some((m) => m.dir === 'client→server' && m.json?.result?.action === 'accept'), 'interactive: nothing was sent to the server');
-const done = (await api(`/api/runs/${run.id}/respond`, { action: 'accept', content: { partySize: 2, date: '2026-12-24' } })).body;
+const done = (await api(`/api/runs/${run.id}/respond`, { action: 'accept', content: { travelers: 2, date: '2026-12-24' } })).body;
 check(done.status === 'done' && /Booked 2/.test(done.outcome), 'interactive: the valid form resumes and finishes the run');
 const u = (await api('/api/runs', { scenarioId: 'url-required' })).body;
 check(u.status === 'awaiting_user' && u.pending?.kind === 'url' && /^https:\/\//.test(u.pending.url.full) && !u.transcript.some((m) => m.kind === 'browser'), 'interactive: a URL dialog shows the full URL and nothing is opened before consent');

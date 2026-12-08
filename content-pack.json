@@ -75,7 +75,7 @@
     {
       "id": "S01",
       "title": "Form: the person accepts",
-      "say": "A booking needs a few details. The client shows a form built from the schema, pre-filled with defaults, and the person submits it."
+      "say": "A flight booking needs a few details. The client shows a form built from the schema, pre-filled with defaults, and the person submits it."
     },
     {
       "id": "S02",
@@ -90,7 +90,7 @@
     {
       "id": "S04",
       "title": "Form: the client validates before sending",
-      "say": "The first attempt breaks the schema (party of 99, bad date). The client blocks it and shows why; the corrected form is sent."
+      "say": "The first attempt breaks the schema (99 travelers, bad date). The client blocks it and shows why; the corrected form is sent."
     },
     {
       "id": "S05",
@@ -172,7 +172,7 @@
     {
       "id": "try-form-accept",
       "label": "Form: the person accepts",
-      "description": "A booking needs a few details. The client shows a form built from the schema, pre-filled with defaults, and the person submits it.",
+      "description": "A flight booking needs a few details. The client shows a form built from the schema, pre-filled with defaults, and the person submits it.",
       "group": "try-it",
       "action": {
         "type": "route",
@@ -217,7 +217,7 @@
     {
       "id": "try-form-validation",
       "label": "Form: the client validates before sending",
-      "description": "The first attempt breaks the schema (party of 99, bad date). The client blocks it and shows why; the corrected form is sent.",
+      "description": "The first attempt breaks the schema (99 travelers, bad date). The client blocks it and shows why; the corrected form is sent.",
       "group": "try-it",
       "action": {
         "type": "route",
