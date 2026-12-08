@@ -132,6 +132,31 @@ describe("sequence view", () => {
     expect(screen.getByTestId("sequence-view").getAttribute("data-font")).toBe("medium");
   });
 
+  test("Fit spreads two lanes across the measured panel, not a capped island on its left", () => {
+    let resized;
+    const original = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class {
+      constructor(callback) { resized = callback; }
+      observe(element) {
+        Object.defineProperty(element, "clientWidth", { configurable: true, value: 900 });
+        resized();
+      }
+      disconnect() {}
+    };
+    try {
+      const hops = [{ n: 1, from: "browser", to: "bff", title: "The MCP client sends the MCP server an MCP message", verdict: "ok" }];
+      render(<SequenceView hops={hops} selected={null} onSelect={() => {}} />);
+      const svg = screen.getByTestId("sequence-svg");
+      expect(svg.getAttribute("viewBox").split(" ")[2]).toBe("900");
+      const lanes = [...svg.querySelectorAll(".sq-lane")].map((lane) => Number(lane.querySelector(".sq-life").getAttribute("x1")));
+      expect(lanes[1] - lanes[0]).toBe(740); // two 80px outer margins, not 220px of unused panel on the right
+      Object.defineProperty(document.querySelector(".sq-scroll"), "clientWidth", { configurable: true, value: 240 });
+      act(() => resized());
+      expect(Number(svg.getAttribute("viewBox").split(" ")[2])).toBeGreaterThan(240);
+      expect(svg.style.minWidth).not.toBe("240px"); // readable lanes and horizontal scrolling on a narrow screen
+    } finally { globalThis.ResizeObserver = original; }
+  });
+
   test("the drawing opens fitted to the width (every lane in view); − / + override it and Fit returns to it", () => {
     render(<SequenceView hops={UC1_RUN} selected={null} onSelect={() => {}} />);
     const svg = screen.getByTestId("sequence-svg");

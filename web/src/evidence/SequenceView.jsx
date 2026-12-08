@@ -171,16 +171,18 @@ export default function SequenceView({ hops = [], castHops = null, selected = nu
 
   const labels = shown.map(rowLabel);
   const half = labels.reduce((m, s, i) => Math.max(m, (isNote(shown[i]) ? noteW(s, font, measured) : labelW(s, font, measured)) / 2), 0);
-  // Fit: lay the lanes out across the scroller's width (text stays full size); scale down only if even MIN_COL lanes do not fit.
+  // Fit uses the measured label widths for its outer padding, then shares the remaining width between the lanes.
+  // COL is only the manual-zoom/default spacing: an upper cap here leaves two lanes in an island on a wide panel.
   const gaps = Math.max(cast.length - 1, 0);
-  const fitCol = zoom === "fit" && boxW > 0 && gaps > 0 ? Math.max(MIN_COL, Math.min(COL, Math.floor((boxW - 2 * Math.max(BOX_W / 2 + 8, 80)) / gaps))) : COL;
-  // a lane box is never narrower than its actor's name on at most two lines (+ 16 px padding); lanes spread so boxes keep a 12 px gap
   const nameRoom = cast.reduce((m, id) => Math.max(m, ...nameLines(actorOf(id, ranReal(castHops || shown, id)).label, 0, font).map((l) => nameW(l, font))), 0) + 16;
+  const fitPad = zoom === "fit" && boxW > 0 ? Math.max(nameRoom / 2 + 8, half + 8, 80) : 0;
+  const fitCol = zoom === "fit" && boxW > 0 && gaps > 0 ? Math.max(MIN_COL, Math.floor((boxW - 2 * fitPad) / gaps)) : COL;
+  // a lane box is never narrower than its actor's name on at most two lines (+ 16 px padding); lanes spread so boxes keep a 12 px gap
   const laneBox = Math.max(Math.min(BOX_W, fitCol - 12), nameRoom);
   const col = Math.max(fitCol, laneBox + 12);
   const wraps = cast.some((id) => nameLines(actorOf(id, ranReal(castHops || shown, id)).label, laneBox - 16, font).length > 1);
   const topH = wraps ? 46 : 34, footH = wraps ? 40 : 28;
-  const pad = zoom === "fit" && col < COL ? Math.max(laneBox / 2 + 8, 80) : Math.max(COL / 2, BOX_W / 2 + 8, half + 8);
+  const pad = zoom === "fit" && boxW > 0 ? Math.max(laneBox / 2 + 8, fitPad) : Math.max(COL / 2, BOX_W / 2 + 8, half + 8);
   const colX = (id) => pad + cast.indexOf(id) * col;
   const width = pad * 2 + gaps * col;
   // Fit spreads the lanes across the width down to a readable column and never shrinks the drawing below its natural size: a run too wide
