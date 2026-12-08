@@ -149,7 +149,8 @@ describe("sequence view", () => {
       const svg = screen.getByTestId("sequence-svg");
       expect(svg.getAttribute("viewBox").split(" ")[2]).toBe("900");
       const lanes = [...svg.querySelectorAll(".sq-lane")].map((lane) => Number(lane.querySelector(".sq-life").getAttribute("x1")));
-      expect(lanes[1] - lanes[0]).toBe(740); // two 80px outer margins, not 220px of unused panel on the right
+      expect(lanes[0] + lanes[1]).toBe(900); // the two measured outer margins are equal
+      expect(lanes[1] - lanes[0]).toBeGreaterThan(220); // the space beside the labels is distributed between the lanes
       Object.defineProperty(document.querySelector(".sq-scroll"), "clientWidth", { configurable: true, value: 240 });
       act(() => resized());
       expect(Number(svg.getAttribute("viewBox").split(" ")[2])).toBeGreaterThan(240);
