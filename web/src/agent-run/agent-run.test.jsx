@@ -1,4 +1,5 @@
 import "@testing-library/jest-dom/vitest";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import AgentColumn from "./AgentColumn";
@@ -1411,6 +1412,36 @@ describe("amendment 2: What to type is a drop-down (the prompt picker)", () => {
     vi.useRealTimers();
     expect(run).toHaveBeenCalledTimes(2);
   });
+  test("fillInput puts the prompt in the composer without sending; Enter selects after keyboard browsing", () => {
+    const { picker, run } = mk({ fillInput: true });
+    const send = vi.fn();
+    function Chat({ controlled = false }) {
+      const [value, setValue] = useState("");
+      return <AgentColumn agent={agent} picker={picker} composer={{ kind: "chat", onSubmit: send, ...(controlled ? { value, onChange: setValue } : {}) }} />;
+    }
+    const { rerender } = render(<Chat />);
+    const input = screen.getByTestId("composer-input");
+    const sel = screen.getByTestId("wtt-select");
+    fireEvent.change(sel, { target: { value: "UC1" } });
+    expect(input).toHaveValue("Check my balance");
+    expect(input).toHaveFocus();
+    expect(send).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+    expect(sel.value).toBe("");
+    fireEvent.change(sel, { target: { value: "UC9" } });
+    expect(input).toHaveValue("Open a joint account");
+    fireEvent.keyDown(sel, { key: "ArrowDown" });
+    fireEvent.change(sel, { target: { value: "UC1" } });
+    expect(run).not.toHaveBeenCalled();
+    expect(screen.getByTestId("wtt-hint")).toHaveTextContent('Press Enter to choose "Check my balance", Escape to cancel.');
+    fireEvent.keyDown(sel, { key: "Enter" });
+    expect(input).toHaveValue("Check my balance");
+    expect(send).not.toHaveBeenCalled();
+    rerender(<Chat controlled />);
+    fireEvent.change(sel, { target: { value: "UC9" } });
+    expect(input).toHaveValue("Open a joint account");
+    expect(send).not.toHaveBeenCalled();
+  });
   test("a prompt already used reads 'tried'", () => {
     const { picker } = mk();
     render(<AgentColumn agent={agent} picker={picker} turns={[{ id: 1, you: "check  my BALANCE", text: "x" }]} composer={{ kind: "chat", onSubmit() {} }} />);
@@ -1450,6 +1481,45 @@ describe("amendment 3: the tall column (the CSS is pinned)", () => {
     expect(wide).toMatch(/\.agentcol__scroll \{[^}]*overflow-y: auto/);
     expect(wide).toMatch(/\.agentcol__dock \{[^}]*z-index: 2/);
     expect(wide).not.toMatch(/\.agentcol__dock \{[^}]*position: sticky/);
+  });
+  test("the desktop dock sizes to its content, with a height cap rather than a viewport-sized basis", () => {
+    const desktopDock = [...wide.matchAll(/([^{}]+)\{([^}]*)\}/g)]
+      .filter(([, selectors]) => selectors.split(",").some((selector) => selector.trim() === ".agentcol__dock"))
+      .map(([, , declarations]) => declarations).join("\n");
+    expect(desktopDock).toMatch(/flex: 0 1 auto/);
+    expect(desktopDock).toMatch(/max-height: 50dvh/);
+    expect(desktopDock).not.toMatch(/flex: 0 1 (?!auto)/);
+    expect(desktopDock).toMatch(/(?:^|\s)flex-basis: auto(?:;|$)/);
+    expect(desktopDock).not.toMatch(/(?:^|\s)overflow(?:-x|-y)?\s*:/);
+  });
+  test("an over-tall dock scrolls within itself and cannot collapse the transcript", () => {
+    const body = rule(".agentcol__body");
+    const scroll = rule(".agentcol__scroll");
+    const dock = rule(".agentcol__dock");
+    expect(body).toMatch(/flex: 1 0 160px/);
+    expect(body).toMatch(/min-height: 160px/);
+    expect(scroll).toMatch(/flex: 1 1 auto/);
+    expect(scroll).toMatch(/min-height: 160px/);
+    expect(dock).toMatch(/flex: 0 1 auto/);
+    expect(dock).toMatch(/min-height: 0/);
+    expect(dock).not.toMatch(/max-height/);
+    expect(dock).not.toMatch(/(?:^|\s)overflow(?:-x|-y)?\s*:/);
+    expect(rule(".agentcol__jump")).toMatch(/bottom: 100%/);
+    for (const part of [".agentcol__beat", ".agentcol__panel"]) {
+      const base = rule(part) || "";  // the panel has no base rule; an absent rule must not bypass the cap check
+      expect(base).not.toMatch(/max-height/);
+      expect(base).not.toMatch(/(?:^|\s)overflow(?:-x|-y)?\s*:/);
+      const capped = [...wide.matchAll(/([^{}]+)\{([^}]*)\}/g)]
+        .filter(([, selectors]) => selectors.split(",").some((selector) => selector.trim() === part))
+        .map(([, , declarations]) => declarations).join("\n");
+      expect(capped).toMatch(/max-height: calc\(100dvh - 16rem\)/);
+      expect(capped).toMatch(/min-height: 0/);
+      expect(capped).toMatch(/overflow-y: auto/);
+    }
+    const mediaStart = cssText.indexOf("@media (min-width: 900px)");
+    const mediaEnd = cssText.indexOf("\n}", mediaStart);
+    const capped = cssText.slice(mediaStart, mediaEnd);
+    expect(capped).toContain(".agentcol__beat, .agentcol__panel { flex: 0 1 auto; min-height: 0; max-height: calc(100dvh - 16rem); overflow-y: auto; }");
   });
   test("the composer itself is no longer the sticky piece (it could cover the chips); below 900px nothing is sticky or fixed-height", () => {
     expect(rule(".agentcol__compose")).not.toMatch(/sticky/);

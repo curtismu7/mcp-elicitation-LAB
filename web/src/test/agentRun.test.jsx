@@ -37,9 +37,9 @@ const PARKED = (id = "r1") => ({
   id, scenarioId: "form-accept-real", status: "awaiting_user", user: "alice", source: "real",
   traceId: "a".repeat(32), startedAt: new Date().toISOString(), findings: [], flags: {},
   caps: { form: {}, url: {} },
-  pending: { kind: "form", mode: "form", server: { name: "Example Concierge MCP (real SDK)", version: "0.1.0" }, message: "A few details to book Harbour Grill.", buttons: ["accept", "decline", "cancel"], errors: null,
-    fields: [{ name: "partySize", label: "Party size", kind: "number", required: true, default: 2, min: 1, max: 12, description: null, options: null, format: null }],
-    requestedSchema: { type: "object", properties: { partySize: { type: "integer", title: "Party size" } }, required: ["partySize"] },
+  pending: { kind: "form", mode: "form", server: { name: "Example Concierge MCP (real SDK)", version: "0.1.0" }, message: "A few details to book PGA101.", buttons: ["accept", "decline", "cancel"], errors: null,
+    fields: [{ name: "travelers", label: "Travelers", kind: "number", required: true, default: 2, min: 1, max: 12, description: null, options: null, format: null }],
+    requestedSchema: { type: "object", properties: { travelers: { type: "integer", title: "Travelers" } }, required: ["travelers"] },
     compliance: [{ level: "MUST", text: "Shows which server is asking." }] },
   transcript: [
     { n: 1, dir: "client→server", kind: "request", method: "initialize", json: { id: 0, method: "initialize" }, traceparent: "00-" + "a".repeat(32) + "-b".repeat(16) + "-01" },
@@ -55,9 +55,9 @@ const DONE = (id = "r2") => {
   const p = PARKED(id);
   return { ...p, id, status: "done", pending: null,
     transcript: [...p.transcript,
-      { n: 7, dir: "client→server", kind: "response", json: { id: 99, result: { action: "accept", content: { partySize: 4 } } }, traceparent: "00-" + "a".repeat(32) + "-b".repeat(16) + "-01" },
-      { n: 8, dir: "server→client", kind: "response", json: { id: 1, result: { content: [{ type: "text", text: "Booked 4 at Harbour Grill." }] } }, traceparent: "00-" + "a".repeat(32) + "-b".repeat(16) + "-01" }],
-    outcome: "Booked 4 at Harbour Grill. Real SDK wire." };
+      { n: 7, dir: "client→server", kind: "response", json: { id: 99, result: { action: "accept", content: { travelers: 4 } } }, traceparent: "00-" + "a".repeat(32) + "-b".repeat(16) + "-01" },
+      { n: 8, dir: "server→client", kind: "response", json: { id: 1, result: { content: [{ type: "text", text: "Booked 4 traveler(s) on PGA101." }] } }, traceparent: "00-" + "a".repeat(32) + "-b".repeat(16) + "-01" }],
+    outcome: "Booked 4 traveler(s) on PGA101. Real SDK wire." };
 };
 
 let queue = [];
@@ -119,7 +119,7 @@ describe("chat-first: the agent is the landing view (criterion 21)", () => {
     expect(screen.queryByTestId("composer-input")).toBeNull(); // the scenarios page has no chat composer
   });
 
-  it("criterion 2: greeting, composer, no Run button, three prompts as chips", async () => {
+  it("criterion 2: greeting, composer, no Run button, all prompts only in the drop-down", async () => {
     mockApi();
     render(<App />);
     await ready();
@@ -129,9 +129,55 @@ describe("chat-first: the agent is the landing view (criterion 21)", () => {
     expect(screen.getByTestId("composer-send")).toBeInTheDocument();
     for (const view of ["sequence", "reel", "topology", "tokens", "flow"]) expect(screen.getByTestId(`evtab-${view}`)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^run\b/i })).toBeNull();
-    for (const words of ["Show my trip", "Store my API key", "Replay that credential"]) {
-      expect(screen.getAllByText(new RegExp(words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i")).length).toBeGreaterThan(0);
+    expect(screen.queryByTestId("wtt")).toBeNull();
+    expect(screen.queryByTestId("wtt-stops")).toBeNull();
+    const select = screen.getByRole("combobox", { name: "All prompts" });
+    for (const words of ["Show my trip", "Store my API key", "Replay that credential an hour later", "Ask me for my password in a form", "Ask for URL mode with a form-only client"]) {
+      expect(screen.getByRole("option", { name: words })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: words })).toBeNull();
     }
+    queue.runs = [DONE()];
+    mockApi();
+    fireEvent.change(select, { target: { value: "form-accept-real" } });
+    await waitFor(() => expect(screen.getByTestId("composer-input")).toHaveValue("Show my trip"));
+    expect(screen.getByTestId("composer-input")).toHaveFocus();
+    expect(screen.queryByTestId("turn")).toBeNull();
+    expect(calls.filter((c) => c.url === "/api/runs")).toHaveLength(0);
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "Show my trip please" } }); // still an editable draft
+    expect(screen.getByTestId("composer-input")).toHaveValue("Show my trip please");
+    expect(calls.filter((c) => c.url === "/api/runs")).toHaveLength(0);
+    fireEvent.click(screen.getByTestId("composer-send"));
+    await waitFor(() => expect(screen.getByTestId("turn")).toHaveTextContent("Show my trip"));
+    await waitFor(() => expect(screen.getByTestId("composer-input")).toHaveValue(""));
+    expect(screen.queryByTestId("wtt-label")).toBeNull();
+    expect(screen.queryByTestId("wtt-stops-label")).toBeNull();
+    expect(screen.queryByTestId("wtt-show-all")).toBeNull();
+    for (const words of ["Show my trip", "Store my API key", "Replay that credential an hour later", "Ask me for my password in a form", "Ask for URL mode with a form-only client"]) {
+      expect(screen.getByRole("option", { name: words })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: words })).toBeNull();
+    }
+  });
+
+  it("every dropdown prompt resolves to one advertised real scenario", () => {
+    for (const id of ["form-accept-real", "url-create-real", "bad-leaky-url-real", "bad-password-real", "form-only-refusal-real"]) {
+      expect(caseFor(promptOf({ id }))).toBe(id);
+    }
+    expect(caseFor("Book a table at a restaurant")).toBeNull();
+  });
+
+  it("the form-only dropdown prompt sends its advertised scenario instead of the unknown-question reply", async () => {
+    queue.scenarios = [{ id: "form-only-refusal-real", group: "Stops", title: "Refusals", blurb: "b", tool: "t", spec: [], expectedFindings: [] }];
+    queue.runs = [DONE("form-only-run")];
+    mockApi();
+    render(<App />);
+    await ready();
+    fireEvent.change(screen.getByRole("combobox", { name: "All prompts" }), { target: { value: "form-only-refusal-real" } });
+    expect(screen.getByTestId("composer-input")).toHaveValue("Ask for URL mode with a form-only client");
+    expect(calls.filter((c) => c.url === "/api/runs")).toHaveLength(0);
+    fireEvent.click(screen.getByTestId("composer-send"));
+    await waitFor(() => expect(calls.filter((c) => c.url === "/api/runs")).toHaveLength(1));
+    expect(calls.find((c) => c.url === "/api/runs").body.scenarioId).toBe("form-only-refusal-real");
+    expect(screen.queryByTestId("turns")).not.toHaveTextContent("I can book a flight");
   });
 
   it("criterion 3: 'Show my trip' parks at the real elicitation; the chat shows the form; answering completes the turn", async () => {
@@ -144,14 +190,14 @@ describe("chat-first: the agent is the landing view (criterion 21)", () => {
     await type("Show my trip");
     // parked: the real elicitation's form is IN the chat, the turn is working
     await waitFor(() => expect(document.querySelector('[data-testid="chat-elicit"]')).toBeInTheDocument());
-    expect(screen.getAllByText(/A few details to book Harbour Grill/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/A few details to book PGA101/i).length).toBeGreaterThan(0);
     // answer it
     const num = screen.getByRole("spinbutton");
     fireEvent.change(num, { target: { value: "4" } });
     fireEvent.click(screen.getByRole("button", { name: /submit/i }));
     await waitFor(() => { if (!screen.queryByTestId("turn-answer-text")) throw new Error("pending"); }, { timeout: 3000 }).catch(() => {});
     expect(screen.getAllByTestId("turn-answer-text").length).toBeGreaterThan(0);
-    expect(screen.getAllByTestId("turn-answer-text")[0]).toHaveTextContent(/Booked 4 at Harbour Grill/);
+    expect(screen.getAllByTestId("turn-answer-text")[0]).toHaveTextContent(/Booked 4 traveler\(s\) on PGA101/);
   });
 
   it("synchronizes the page with the Real SDK wire only after the server's mode reply", async () => {
@@ -189,7 +235,7 @@ describe("chat-first: the agent is the landing view (criterion 21)", () => {
     expect(screen.getByTestId("composer-send")).toHaveAttribute("aria-disabled", "true");
     fireEvent.change(num, { target: { value: "4" } });
     fireEvent.click(screen.getByRole("button", { name: /submit/i }));
-    await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("Booked 4 at Harbour Grill"));
+    await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("Booked 4 traveler(s) on PGA101"));
     expect(screen.queryByTestId("chat-elicit")).toBeNull();
   });
 
@@ -493,6 +539,8 @@ describe("promptOf and caseFor (pure, pinned)", () => {
     expect(caseFor("can you show my trip?")).toBe("form-accept-real");
     expect(caseFor("store my api key")).toBe("url-create-real");
     expect(caseFor("replay that credential an hour later")).toBe("bad-leaky-url-real");
+    expect(caseFor("Ask me for my password in a form")).toBe("bad-password-real");
+    expect(caseFor("Ask for URL mode with a form-only client")).toBe("form-only-refusal-real");
     expect(caseFor("tell me a joke")).toBeNull();
   });
 });

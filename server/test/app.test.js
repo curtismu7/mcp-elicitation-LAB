@@ -97,9 +97,9 @@ describe('API', () => {
     const a = request.agent(make());
     const run = (await a.post('/api/runs').send({ scenarioId: 'form-accept' })).body;
     expect(run.status).toBe('awaiting_user');
-    const bad = (await a.post(`/api/runs/${run.id}/respond`).send({ action: 'accept', content: { partySize: 0 } })).body;
-    expect(bad.pending.errors.partySize).toBeTruthy();
-    const done = (await a.post(`/api/runs/${run.id}/respond`).send({ action: 'accept', content: { partySize: 2, date: '2026-11-30' } })).body;
+    const bad = (await a.post(`/api/runs/${run.id}/respond`).send({ action: 'accept', content: { travelers: 0 } })).body;
+    expect(bad.pending.errors.travelers).toBeTruthy();
+    const done = (await a.post(`/api/runs/${run.id}/respond`).send({ action: 'accept', content: { travelers: 2, date: '2026-11-30' } })).body;
     expect(done.status).toBe('done');
   });
   it('validates input, with honest status codes, and never echoes what was typed', async () => {
