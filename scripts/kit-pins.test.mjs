@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 const root = path.resolve(import.meta.dirname, '..');
-const KIT_COMMIT = '680f1e419c5f515afbf70a6666c90fd5f68d2af6';
+const KIT_COMMIT = '6b9c2e34b88fb60273f28ded3076a3e2da6bd064';
 const CANONICAL_PINS = {
   'agent-run': 'f3d403c4984cfaa076ef7a03d2ac479be53c286ff6ddd1e3053df63c700727f0',
   evidence: 'e9b1a01106158e2cf4df2cda53b6b9a1dd3a3f95c75eb5a8a772fc36b775585c',
