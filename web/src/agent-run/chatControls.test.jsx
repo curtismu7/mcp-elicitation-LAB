@@ -114,6 +114,34 @@ describe("Show each step", () => {
   });
 });
 
+describe("Opt-in multi-line composer", () => {
+  test("the taller draft stays beside Send, supports Shift+Enter, and fills a prompt without sending", () => {
+    const send = vi.fn();
+    const pick = vi.fn();
+    render(<AgentColumn agent={agent} turns={[]} picker={{ label: "All prompts", fillInput: true, groups: [{ label: "Prompts", items: [{ id: "a", text: "A draft to edit", onPick: pick }] }] }} composer={{ kind: "chat", multiLine: true, onSubmit: send }} />);
+    const input = screen.getByTestId("composer-input");
+    expect(input.tagName).toBe("TEXTAREA");
+    expect(input).toHaveAttribute("rows", "3");
+    expect(input.nextElementSibling).toBe(screen.getByTestId("composer-send"));
+    fireEvent.change(screen.getByTestId("wtt-select"), { target: { value: "a" } });
+    expect(input).toHaveValue("A draft to edit");
+    expect(input).toHaveFocus();
+    expect(send).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
+    expect(send).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: "Enter" });
+    fireEvent.click(screen.getByTestId("composer-send"));
+    expect(send).toHaveBeenCalledOnce();
+    expect(send).toHaveBeenCalledWith("A draft to edit");
+    expect(pick).not.toHaveBeenCalled();
+  });
+
+  test("the ordinary composer remains a one-line input", () => {
+    render(<AgentColumn agent={agent} turns={[]} composer={{ kind: "chat", onSubmit() {} }} />);
+    expect(screen.getByTestId("composer-input").tagName).toBe("INPUT");
+  });
+});
+
 describe("Start over", () => {
   test("aria-disabled until something has run, with a reason, and it stays focusable", () => {
     render(<Lab start={[]} />);
