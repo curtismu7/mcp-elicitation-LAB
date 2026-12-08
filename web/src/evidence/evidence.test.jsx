@@ -144,8 +144,13 @@ describe("sequence view", () => {
       disconnect() {}
     };
     try {
-      const hops = [{ n: 1, from: "browser", to: "bff", title: "The MCP client sends the MCP server an MCP message", verdict: "ok" }];
+      const hops = [{ n: 1, from: "browser", to: "bff", title: "This deliberately longer hop label needs its full measured width", verdict: "ok" }];
       render(<SequenceView hops={hops} selected={null} onSelect={() => {}} />);
+      document.querySelector(".sq-al").getComputedTextLength = () => 300;
+      Object.defineProperty(document.querySelector(".sq-scroll"), "clientWidth", { configurable: true, value: 901 });
+      act(() => resized()); // measure on the next layout, then fit back to the actual panel width
+      Object.defineProperty(document.querySelector(".sq-scroll"), "clientWidth", { configurable: true, value: 900 });
+      act(() => resized());
       const svg = screen.getByTestId("sequence-svg");
       expect(svg.getAttribute("viewBox").split(" ")[2]).toBe("900");
       const lanes = [...svg.querySelectorAll(".sq-lane")].map((lane) => Number(lane.querySelector(".sq-life").getAttribute("x1")));
@@ -155,6 +160,49 @@ describe("sequence view", () => {
       act(() => resized());
       expect(Number(svg.getAttribute("viewBox").split(" ")[2])).toBeGreaterThan(240);
       expect(svg.style.minWidth).not.toBe("240px"); // readable lanes and horizontal scrolling on a narrow screen
+    } finally { globalThis.ResizeObserver = original; }
+  });
+
+  test("Fit reserves the measured label length for each adjacent pair, in both arrow directions", () => {
+    let resized;
+    const original = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class {
+      constructor(callback) { resized = callback; }
+      observe(element) {
+        Object.defineProperty(element, "clientWidth", { configurable: true, value: 500 });
+        resized();
+      }
+      disconnect() {}
+    };
+    try {
+      const title = "A deliberately long request label that must not overlap the neighbouring actor box";
+      for (const [from, to] of [["browser", "bff"], ["bff", "browser"]]) {
+        const { unmount } = render(<SequenceView hops={[{ n: 1, from, to, title, verdict: "ok" }]} selected={null} onSelect={() => {}} />);
+        const textLength = 300;
+        const measuredWidth = textLength + 20; // .sq-al has 10 units of horizontal padding on each side
+        document.querySelector(".sq-al").getComputedTextLength = () => textLength;
+        Object.defineProperty(document.querySelector(".sq-scroll"), "clientWidth", { configurable: true, value: 501 });
+        act(() => resized());
+        Object.defineProperty(document.querySelector(".sq-scroll"), "clientWidth", { configurable: true, value: 500 });
+        act(() => resized());
+        expect(Number(document.querySelector(".sq-albox").getAttribute("width"))).toBe(measuredWidth);
+        const [x1, x2] = [...document.querySelectorAll(".sq-lane")].map((lane) => Number(lane.querySelector(".sq-life").getAttribute("x1")));
+        const [leftBox, rightBox] = [...document.querySelectorAll(".sq-lane")].map((lane) => ({
+          x: Number(lane.querySelector(".sq-lbox").getAttribute("x")),
+          width: Number(lane.querySelector(".sq-lbox").getAttribute("width")),
+        }));
+        const labelBox = { x: Number(document.querySelector(".sq-albox").getAttribute("x")), width: Number(document.querySelector(".sq-albox").getAttribute("width")) };
+        // The centred label clears whichever adjacent actor box lies on each side, independent of arrow direction.
+        expect(labelBox.x).toBeGreaterThanOrEqual(leftBox.x + leftBox.width + 12);
+        expect(labelBox.x + labelBox.width).toBeLessThanOrEqual(rightBox.x - 12);
+        expect(x2 - x1).toBeGreaterThan(220);
+        expect(Number(screen.getByTestId("sequence-svg").getAttribute("viewBox").split(" ")[2])).toBeGreaterThan(500); // readable and scrollable when the labels need more room
+        fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+        expect(screen.getByTestId("seq-zoom").textContent).toBe("110%");
+        fireEvent.click(screen.getByRole("button", { name: "Fit", exact: true }));
+        expect(screen.getByTestId("sequence-svg").getAttribute("data-zoom")).toBe("fit");
+        unmount();
+      }
     } finally { globalThis.ResizeObserver = original; }
   });
 

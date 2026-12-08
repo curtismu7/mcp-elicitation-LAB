@@ -5,10 +5,10 @@ import path from 'node:path';
 import test from 'node:test';
 
 const root = path.resolve(import.meta.dirname, '..');
-const KIT_COMMIT = '990769a436109ff1bd97672747a8b730d0fb9ac7';
+const KIT_COMMIT = '01d87c6a83d52b51dd438a28ff44a0156cd3174e';
 const CANONICAL_PINS = {
   'agent-run': '6bb18512cbbbd7d20b16a486ed4d261cfef03351c238993f0c9504335ae810ab',
-  evidence: '04a6865a0e07bbb29ffbd8b25b28f51912c4bc291c4216029d2c841f3d7cb8b9',
+  evidence: '2163434a8b14621c12713ad0e4badfb6b1864eb1caeb2566704290e791264759',
   'top-menu': 'b8b3d0172617bcac4a8b60f705cb5b00f7119bfe4258365ead9e29b297ffb19d',
   'diagram-kit': '67112e0bdaebad2af30e99644338d66df250d48c24d3275c267c760d4dbd2057',
 };
