@@ -1,6 +1,6 @@
 # Final UI conversion: mcp-elicitation-LAB
 
-Date: 2026-12-08   Standard: `docs/specs/2026-11-29-final-ui-standard.md` @ AI-DEMO-Standalone `ae6cd2e77b0a3d2387af316bfaa48faf46d0c8b8`   PR: opened from `feat/agent-evidence`; the PR description and fleet trackers carry its URL.
+Date: 2026-12-08   Standard: `docs/specs/2026-11-29-final-ui-standard.md` @ AI-DEMO-Standalone `ae6cd2e77b0a3d2387af316bfaa48faf46d0c8b8`   PR: [draft #46](https://github.com/curtismu7/mcp-elicitation-LAB/pull/46), from `feat/agent-evidence`; never merged by this work.
 Classification: agent run chat · business story yes · Story yes (vendored for the agent kit; no new guided wiring) · take no
 State at the end: **Agent + Evidence Show details complete. Console: waiting for the shared kit.**
 
