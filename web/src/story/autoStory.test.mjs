@@ -195,7 +195,7 @@ test('toApi serves the words and the walk for the take tools', () => {
 // ---- autoHost.js driving the real engine over a fake page (no DOM): the view interface is the only thing it touches.
 function page(start = 'site') {
   const calls = { setView: [], sendPrompt: [], answerHold: [], clicks: 0 };
-  const s = { view: start, busy: false, held: false, hops: [], composer: '' };
+  const s = { view: start, busy: false, held: false, holdApproved: undefined, hops: [], composer: '' };
   const el = (name, extra = {}) => ({ name, tagName: 'BUTTON', disabled: false, dispatchEvent: () => true, click() { calls.clicks += 1; }, getBoundingClientRect: () => ({ bottom: 64 }), ...extra });
   const composer = Object.defineProperty(el('composer', { tagName: 'TEXTAREA' }), 'value', { get: () => s.composer, set: (v) => { s.composer = v; } });
   const one = { '[data-testid="site-panel"]': el('panel'), '[data-testid="composer-input"]': composer, '[data-testid="composer-send"]': el('send'), '[data-testid="extra-view-switch"]': el('switch'),
@@ -209,7 +209,7 @@ function page(start = 'site') {
     querySelector: (css) => root.querySelectorAll(css)[0] || null,
   };
   const api = { get view() { return s.view; }, setView: (v) => { calls.setView.push(v); s.view = v; }, sendPrompt: (t) => calls.sendPrompt.push(t), answerHold: (a) => calls.answerHold.push(a),
-    runHops: () => s.hops, get busy() { return s.busy; }, get held() { return s.held; }, mode: 'mock' };
+    runHops: () => s.hops, get busy() { return s.busy; }, get held() { return s.held; }, get holdApproved() { return s.holdApproved; }, mode: 'mock' };
   return { s, calls, root, api };
 }
 const fakeOverlay = (log) => ({ cap: (o) => log.push(['cap', o.title]), slide: (o) => log.push(['slide', o.title]), clear() {}, scrollSlide() {}, proof() {}, rail() {} });
@@ -262,6 +262,23 @@ test('autoHost: a hold is answered for the viewer in Mock Play only; Real waits 
       assert.equal(done, true, 'the presenter answered');
       assert.deepEqual(p.calls.answerHold, []);
     }
+  }
+});
+
+test('autoHost rebuilds a declined or dismissed hold as not approved instead of leaving it waiting', async () => {
+  for (const resolution of ['declined', 'dismissed']) {
+    const p = page('details');
+    p.api.mode = 'real';
+    const made = createAutoHost({ api: () => p.api, site: SITE, prompts: [PROMPTS[2]], root: p.root, isVisible: () => true });
+    made.attach({ state: () => ({ index: 0 }), exit() {} });
+    made.host.prefill({ prompt: { text: PROMPTS[2].text }, ask: 0 });
+    p.s.busy = true; made.update();
+    p.s.hops = HELD_RUN; p.s.held = true; made.update();
+    assert.equal(made.doc.slides['verdict-1'].title, 'Held for approval');
+    p.s.holdApproved = false; p.s.held = false; p.s.busy = false; made.update();
+    assert.equal(made.doc.steps['hop-tool-held-1'].text, 'The call was not approved, so nothing ran.', resolution);
+    assert.equal(made.doc.slides['verdict-1'].title, 'Not approved', resolution);
+    assert.equal(made.doc.slides['verdict-1'].verdict, 'The call was not approved, so nothing ran.', resolution);
   }
 });
 
@@ -349,6 +366,35 @@ test('phrases: a 401 challenge is a challenge, never "lets it through"; a gatewa
     assert.doesNotMatch(p.text, /lets it through/, JSON.stringify(response));
     assert.match(p.text, /gateway checks the call\./i);
   }
+});
+
+test('sign-in wording describes the request, never a completed sign-in or token issuance', () => {
+  const requested = { ...UC1_RUN[0] };
+  delete requested.response;
+  delete requested.fact;
+  assert.equal(phraseFor(requested).text, 'The browser requests sign-in from the identity provider.');
+  assert.equal(phraseFor(UC1_RUN[0]).text, 'The browser requests sign-in from the identity provider.');
+});
+
+test('a declined or dismissed hold is not approved and nothing ran, while an unresolved hold keeps waiting', () => {
+  const pending = buildAutoStory({ site: SITE, prompts: [PROMPTS[2]], runs: [HELD_RUN] });
+  assert.equal(pending.doc.slides['verdict-1'].title, 'Held for approval');
+  for (const resolution of ['declined', 'dismissed']) {
+    const built = buildAutoStory({ site: SITE, prompts: [PROMPTS[2]], runs: [{ hops: HELD_RUN, holdApproved: false }] });
+    assert.equal(built.doc.steps['hop-tool-held-1'].text, 'The call was not approved, so nothing ran.', resolution);
+    assert.equal(built.doc.slides['verdict-1'].title, 'Not approved', resolution);
+    assert.equal(built.doc.slides['verdict-1'].verdict, 'The call was not approved, so nothing ran.', resolution);
+    assert.equal(built.doc.slides.close.colA.lines[0], 'Not approved: Human approval', resolution);
+  }
+});
+
+test('a declined-hold run is narrated independently of the other prompts and their outcomes', () => {
+  const runs = [UC1_RUN, { hops: HELD_RUN, holdApproved: false }, UC1_DENY_RUN];
+  const b = buildAutoStory({ site: SITE, prompts: PROMPTS, runs });
+  assert.equal(b.doc.slides['verdict-1'].title, 'Allowed');
+  assert.equal(b.doc.slides['verdict-2'].title, 'Not approved');
+  assert.equal(b.doc.slides['verdict-3'].title, 'Refused');
+  assert.equal(b.doc.steps['sys-2-approval'].text, 'The call was not approved, so nothing ran.');
 });
 
 test('phrases: "holds the call until a person approves" only while the hop is held; an approval step that went through says so neutrally', () => {

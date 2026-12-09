@@ -7,7 +7,7 @@ The lab has a real agent on its own wire (PR #38's real SDK client + server). Gi
 
 ## Design
 - Vendor `shared/agent-run` (+ evidence, diagram-kit, JsonPane, error-boundary, hopDetail) byte-identical, exactly as jit-lab-LAB PR #36 did; pin tests ride along in the folders.
-- `web/src/AgentRunTab.jsx` (chat): three prompts in the visitor's words mapped to the **real-mode scenarios** — "Show my trip"→`form-accept-real` (book a table), "Store my API key"→`url-create-real` (URL mode), "Replay that credential an hour later"→`bad-leaky-url-real` — plus the sloppy ones in "Try a case that stops". Each prompt runs the **real wire** (`POST /api/runs` in the workspace's real mode); the turn's hops derive from the run's transcript (elicitation/create requests, the person's answer, the tool result). The person answers the *same* ClientDialog, surfaced inside the chat as a Beat-style card when the run parks `awaiting_user`.
+- `web/src/AgentRunTab.jsx` (chat): five prompts in one **All prompts** menu map to **real-mode scenarios** — "Show my trip"→`form-accept-real` (book a flight), "Store my API key"→`url-create-real` (URL mode), "Replay that credential an hour later"→`bad-leaky-url-real`, plus the two stopping cases. A pick fills the editable draft and does not send; **Send** runs the **real wire** (`POST /api/runs` in the workspace's real mode). The turn's hops derive from the run's transcript (elicitation/create requests, the person's answer, the tool result). The person answers the *same* ClientDialog, surfaced inside the chat as a Beat-style card when the run parks `awaiting_user`. Supersedes the original chips/picker design; contract: `docs/specs/2026-12-08-prompt-picker-draft.md`.
 - The park/respond flow: `respond()` resolves the real run; the chat turn completes when the run does. Findings ride the turn (`form-sensitive`, `url-sensitive`, `form-clickable`).
 - Tabs: `Agent run` (default) | `Scenarios` (the current page, byte-for-byte, moved under a tab; old `#scenario-*` hashes still land there).
 - Reset clears both tabs (turns, run, selection) — the same resetKey pattern jit-lab PR #36 shipped.
@@ -16,7 +16,7 @@ The lab has a real agent on its own wire (PR #38's real SDK client + server). Gi
 
 ## Acceptance criteria (runnable)
 1. Empty hash opens "Agent run"; "Scenarios" opens the current page with all 19 scenarios; `#scenario-form-accept` lands on Scenarios with that scenario selected.
-2. Chat greeting + composer + no Run button; the three prompts are chips and picker items.
+2. Chat greeting + multi-line composer + no Run button; the five prompts are only in the All prompts menu. A selection fills the draft and Send starts it.
 3. "Show my trip" runs the real wire: turn parks at the real `elicitation/create` (form fields rendered in the chat), answering completes the turn; the reply derives from the run (tool result text, TTL/scope); hops count ticks in the evidence column during the park.
 4. "Store my API key" shows the URL-consent card in the chat; accept completes, decline ends the run honestly.
 5. A sloppy prompt produces its finding on the turn (`form-sensitive` etc.), from the real wire.

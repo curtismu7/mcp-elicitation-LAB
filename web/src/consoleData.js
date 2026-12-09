@@ -1,5 +1,5 @@
-// Lab-owned data for the future shared ConsoleViews. No Console UI lives here: AgentRunTab uses
-// this adapter for today's unchanged Agent + Evidence page, so both views will read the same run.
+// Lab-owned run data for the shared ConsoleViews and unchanged Agent + Evidence Details page.
+// Both views read the same recorded run; no Console UI or protocol behavior lives in this adapter.
 import { enrichHop, redact } from "./vendor/hopDetail.mjs";
 import { recordedDetail } from "./evidence/calls.js";
 import { tokensOf } from "./agent-run/tokenChain.js";

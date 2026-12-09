@@ -1,8 +1,8 @@
 # Agent + Decision Console wiring
 
-**Status:** wired and browser-verified for draft review against repaired kit `04014f4cd4fced8983e17cdf6b520637ce47b597`; PR remains draft until AI-DEMO-Standalone #1162 merges and the kit is re-pinned. **Owner:** curtismu7
+**Status:** reconciled with lab main and re-vendored from merged shared kit `7ef5533a29f9798fa8d3698edda88f6a36294c36` (AI-DEMO-Standalone #1195); final verification and exact-head review follow in the merge change. **Owner:** curtismu7
 
-This file originally described data preparation while `ConsoleViews` was unpublished. It is updated to record the completed wiring. The owner's 2026-12-08 Agent + Decision standard supersedes the earlier four-column plan; AI-DEMO-Standalone `docs/specs/2026-12-08-agent-decision-console.md` at kit commit `04014f4cd4fced8983e17cdf6b520637ce47b597` is the governing spec. Full Details and criteria 24–28 are unchanged.
+This file originally described data preparation while `ConsoleViews` was unpublished. It is updated to record the completed wiring. The owner's 2026-12-08 Agent + Decision standard supersedes the earlier four-column plan; AI-DEMO-Standalone `docs/specs/2026-12-08-agent-decision-console.md` at kit commit `3b34968d4b0b80ccd58d4d0addf20ab665eefc04` is the governing spec. Full Details and criteria 24–28 are unchanged.
 
 ## Goal
 
@@ -11,7 +11,7 @@ Open Agent run on the shared Agent + Decision `ConsoleViews`. Use the same persi
 ## Acceptance criteria (each one a runnable check)
 
 1. The five existing prompts remain verbatim, in their two groups; each maps only to its declared existing scenario. Unknown or ambiguous text sends no request.
-2. The lab vendors the complete kit byte for byte from `04014f4cd4fced8983e17cdf6b520637ce47b597`, including its required full story and updated TopMenu files. A pin test identifies that exact canonical commit.
+2. The lab vendors the complete kit byte for byte from `7ef5533a29f9798fa8d3698edda88f6a36294c36`, including its required full story and updated TopMenu files. A pin test identifies that exact canonical commit.
 3. Console is the default; `?details=1` opens unchanged Details, and the lab-keyed session remembers the choice. There is no new Classic view. Exactly one shared ShellBar appears in either view.
 4. The one decision object supplied to Details EvidenceColumn is also `ConsoleViews.run.decision`. Before a run there is no verdict; allowed and refused outcomes retain their existing words and text.
 5. Console/Details switches preserve the exact agent and draft and send no new run POST. Step calls only the existing reveal controller. Supporting prompts, trace, tokens and optional flow are collapsed.

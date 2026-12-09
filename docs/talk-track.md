@@ -42,10 +42,10 @@ The MCP server and the MCP client are both mocks inside this app. Real clients w
 
 ## The scenarios
 
-1. **Form: the person accepts** (Form mode). A booking needs a few details. The client shows a form built from the schema, pre-filled with defaults, and the person submits it.
+1. **Form: the person accepts** (Form mode). A flight booking needs a few details. The client shows a form built from the schema, pre-filled with defaults, and the person submits it.
 2. **Form: the person declines** (Form mode). Decline is an explicit no. The server must handle it (offer alternatives), not treat it as an error.
 3. **Form: the person dismisses it** (Form mode). Cancel is "closed the dialog, pressed Escape, the browser failed to load": no explicit choice. The server may ask again later.
-4. **Form: the client validates before sending** (Form mode). The first attempt breaks the schema (party of 99, bad date). The client blocks it and shows why; the corrected form is sent.
+4. **Form: the client validates before sending** (Form mode). The first attempt breaks the schema (99 travelers, bad date). The client blocks it and shows why; the corrected form is sent.
 5. **Empty capability means form only** (Form mode). A client that declares elicitation as {} is treated as form-only (backwards compatibility). Form requests work.
 6. **URL mode: a secret goes to the server, not the client** (URL mode). An API key is typed on the server's own page. The client only shows the full URL and asks for consent; accept means consent, not completion. A completion notification closes the loop.
 7. **URL mode: -32042 then retry** (URL mode). A tool call cannot proceed until the person authorizes a third party. The server answers -32042 URLElicitationRequired; after the out-of-band step and a completion notification the client retries.

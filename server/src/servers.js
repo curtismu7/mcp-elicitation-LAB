@@ -18,23 +18,23 @@ const unsupported = (mode) => text(`This tool needs ${mode}-mode elicitation, wh
 const BOOKING = {
   type: 'object',
   properties: {
-    partySize: { type: 'integer', title: 'Party size', minimum: 1, maximum: 12, default: 2 },
-    date: { type: 'string', format: 'date', title: 'Date' },
-    dietary: { type: 'array', title: 'Dietary needs', minItems: 1, items: { type: 'string', enum: ['none', 'vegetarian', 'vegan', 'gluten-free'] }, default: ['none'] },
-    notes: { type: 'string', title: 'Notes for the restaurant', maxLength: 80 },
+    travelers: { type: 'integer', title: 'Travelers', minimum: 1, maximum: 9, default: 1 },
+    date: { type: 'string', format: 'date', title: 'Departure date' },
+    preferences: { type: 'array', title: 'In-flight preferences', minItems: 1, items: { type: 'string', enum: ['no-preference', 'window', 'aisle', 'extra-legroom'] }, default: ['no-preference'] },
+    notes: { type: 'string', title: 'Notes for the airline', maxLength: 80 },
   },
-  required: ['partySize', 'date'],
+  required: ['travelers', 'date'],
 };
 
 export const TOOLS = {
   // --- well-behaved ---
-  async* book_table({ args, caps }) {
+  async* book_flight({ args, caps }) {
     if (!supports(caps, 'form')) return unsupported('form');
-    const r = yield elicit({ mode: 'form', message: `A few details to book ${args.restaurant ?? 'your table'}.`, requestedSchema: BOOKING });
+    const r = yield elicit({ mode: 'form', message: `A few details to book ${args.flight}.`, requestedSchema: BOOKING });
     if (r.error) return text(`The client could not take the request (${r.error.code}).`, true);
-    if (r.action === 'accept') return text(`Booked ${r.content.partySize} at ${args.restaurant} on ${r.content.date} (${(r.content.dietary ?? ['none']).join(', ')}). Mock booking.`);
-    if (r.action === 'decline') return text('No booking made: the person declined. Offering other restaurants instead.');
-    return text('Dismissed without a choice: nothing booked. Will ask again later.');
+    if (r.action === 'accept') return text(`Booked ${r.content.travelers} traveler(s) on ${args.flight} departing ${r.content.date} (${(r.content.preferences ?? ['no-preference']).join(', ')}). Mock booking.`);
+    if (r.action === 'decline') return text('No flight booked: the person declined. Offering other flights instead.');
+    return text('Dismissed without a choice: no flight booked. Will ask again later.');
   },
 
   // URL mode, create flow: a sensitive value (an API key) is typed on the SERVER's page, never through the client.

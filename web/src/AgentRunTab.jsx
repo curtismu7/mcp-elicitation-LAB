@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import AgentColumn from "./agent-run/AgentColumn.jsx";
 import EvidenceColumn from "./agent-run/EvidenceColumn.jsx";
-import ConsoleViews from "./agent-run/ConsoleViews.jsx";
+import ConsoleViews, { nextConsoleStep } from "./agent-run/ConsoleViews.jsx";
 import useRevealedHops from "./agent-run/useRevealedHops.js";
 import { nowOf } from "./agent-run/nowLine.js";
 import { governanceOf } from "./agent-run/governance.js";
@@ -15,12 +15,17 @@ import { startRun, respond as apiRespond, resetServer, postMode, getInfo } from 
 
 export { caseFor, consoleDataOf, hopsOf, outcomeOf, promptOf, replyOf } from "./consoleData.js";
 
-export default function AgentRunTab({ resetKey = 0, modeChanged = async () => {}, runActive = () => {}, shellBar = null }) {
+export default function AgentRunTab({ resetKey = 0, resetRequestRef = null, modeChanged = async () => {}, runActive = () => {}, shellBar = null }) {
   const [turns, setTurns] = useState([]);
+  const [draft, setDraft] = useState("");
   const [run, setRun] = useState(null);
   const [selected, setSelected] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [resetError, setResetError] = useState("");
+  const [resetPending, setResetPending] = useState(false);
+  const resetListening = useRef(null);
   const generation = useRef(0);
+  const resetting = useRef(null);
   const consoleData = consoleDataOf(run);
   // A form answer changes this same run from parked to terminal and appends its recorded hops.
   // Start that second phase fresh: useRevealedHops grows a same-key list only after a held hop,
@@ -33,6 +38,20 @@ export default function AgentRunTab({ resetKey = 0, modeChanged = async () => {}
     generation.current += 1;
     setTurns([]); setRun(null); setSelected(null); setBusy(false);
   }, [resetKey]);
+
+  useEffect(() => {
+    const request = resetRequestRef?.current;
+    if (request && resetListening.current !== request) {
+      // App publishes this before the TopMenu bridge dispatch, including a park Reset
+      // without a live hold. Observe the same request: neither clear nor fail twice.
+      resetListening.current = request;
+      request.then(() => {
+        if (resetListening.current === request) setResetError("");
+      }, (e) => {
+        if (resetListening.current === request) setResetError(`Reset failed: ${e?.message || e}`);
+      });
+    }
+  });
 
   const cast = useMemo(() => ({
     brand: AIRLINE.name,
@@ -48,21 +67,25 @@ export default function AgentRunTab({ resetKey = 0, modeChanged = async () => {}
     if (info?.source !== "real") {
       runActive(true);
       const reply = await postMode("real");
-      if (generation.current !== requestedGeneration) return false;
-      try { sessionStorage.setItem("mel-mode-seen-real", "1"); } catch { /* suppress still protects the run */ }
+      if (generation.current === requestedGeneration) {
+        try { sessionStorage.setItem("mel-mode-seen-real", "1"); } catch { /* suppress still protects the run */ }
+      }
+      // Reset preserves the server's mode, so even a cancelled prompt's successful reply
+      // reconciles App. The generation check below still refuses to continue the old run.
       await modeChanged(reply.source);
       if (generation.current !== requestedGeneration) return false;
     }
     return true;
   };
   const say = async (text) => {
+    if (resetPending) return;
     const id = Date.now();
     const requestedGeneration = ++generation.current;
     const scenarioId = caseFor(text);
     setTurns((t) => [...t, { id, you: text, working: true }]);
     setSelected(null);
     if (!scenarioId) {
-      setTurns((t) => t.map((x) => (x.id === id ? { id, you: text, who: "Agent", outcome: null, text: "I can book a table (a form elicitation), take an API key on the server's own page (URL mode), or replay a captured credential. Try: \"Show my trip\", \"Store my API key\", or \"Replay that credential an hour later\"." } : x)));
+      setTurns((t) => t.map((x) => (x.id === id ? { id, you: text, who: "Agent", outcome: null, text: "I can book a flight (a form elicitation), take an API key on the server's own page (URL mode), or replay a captured credential. Try: \"Show my trip\", \"Store my API key\", or \"Replay that credential an hour later\"." } : x)));
       return;
     }
     setBusy(true);
@@ -83,11 +106,37 @@ export default function AgentRunTab({ resetKey = 0, modeChanged = async () => {}
     }
   };
 
-  const startOver = async () => {
+  const startOver = () => {
+    if (resetPending) return resetting.current || resetRequestRef?.current || Promise.resolve(false);
+    // Always clear locally, including when App already owns the one shared server request.
     generation.current += 1;
-    setTurns([]); setRun(null); setSelected(null); setBusy(false);
-    await resetServer().catch(() => {});
+    setTurns([]); setRun(null); setSelected(null); setBusy(false); setDraft(""); setResetPending(true);
+    const request = resetRequestRef?.current || (resetting.current = resetServer());
+    resetting.current = request;
+    // Publish the fallback request even when no ref was supplied: both signal the same clear.
+    if (resetRequestRef) resetRequestRef.current = request;
+    // App can start the request before the bridge arrives. Add the persistent wrapper
+    // status to that same promise instead of dropping the outcome or clearing twice.
+    return request.then(() => {
+      if (resetting.current === request) {
+        resetting.current = null;
+        if (resetRequestRef?.current === request) resetRequestRef.current = null;
+        setResetPending(false); setResetError("");
+      }
+      return true;
+    }, (e) => {
+      if (resetting.current === request) {
+        resetting.current = null;
+        if (resetRequestRef?.current === request) resetRequestRef.current = null;
+        setResetPending(false);
+        // Start over clears the old chat immediately, including the kit's transient note.
+        // Keep a server refusal visible on this wrapper's new empty chat instead.
+        setResetError(`Reset failed: ${e?.message || e}`);
+      }
+      return false;
+    });
   };
+
 
   const answer = async (action, content) => {
     if (!run) return;
@@ -114,23 +163,23 @@ export default function AgentRunTab({ resetKey = 0, modeChanged = async () => {}
   const parked = run?.status === "awaiting_user" ? run : null;
   const last = turns[turns.length - 1];
   const lastReply = last && !last.working ? last : null;
-  const working = Boolean(last?.working) || live.playing || busy;
+  const working = Boolean(last?.working) || live.playing || busy || resetPending;
   useEffect(() => { runActive(Boolean(run) || Boolean(last?.working) || busy); return () => runActive(false); }, [run, last, busy, runActive]);
   const prompts = CONSOLE_PROMPT_GROUPS.flatMap((group) => group.items.map((item) => ({ ...item, category: group.label })));
-  const chips = CONSOLE_PROMPT_GROUPS[0].items;
-  const pickerGroups = CONSOLE_PROMPT_GROUPS.map((group) => ({ label: group.label, items: group.items.map((item) => ({ ...item, onPick: () => say(item.text) })) }));
+  // One visible composer select survives both Console and Details; the Console CSS hides the other picker slot.
+  const stepEnabled = nextConsoleStep({ hops: consoleData.hops, live });
   const agent = <AgentColumn
     agent={{ initials: "AI", name: cast.agent, actingFor: `${cast.person} · ${cast.brand}` }}
-    now={nowOf(live)}
+    now={parked && !busy ? { state: "waiting", text: "Waiting for your answer", announce: true } : nowOf(live)}
     live={live}
-    status={working ? "running" : live.held ? "held" : lastReply ? (lastReply.outcome === "DENY" ? "refused" : "done") : "ready"}
+    status={working && !parked ? "running" : parked ? "waiting" : live.held ? "held" : lastReply ? (lastReply.outcome === "DENY" ? "refused" : "done") : "ready"}
     starter={{ title: `${cast.agent} at ${cast.brand}`, blurb: "Ask in your own words. Each prompt runs the lab's real SDK wire — a real elicitation/create comes back and you answer it right here. Show details draws every hop." }}
     turns={turns}
     scrollKey={last?.id}
     beat={parked ? <div className="chat-elicit" data-testid="chat-elicit"><ClientDialog pending={parked.pending} onRespond={(action, content) => answer(action, content)} busy={busy} /></div> : null}
-    chips={{ label: "What to type", items: chips.map((c) => ({ ...c, onPick: () => say(c.text) })) }}
-    picker={{ heading: "All prompts", label: "All prompts", groups: pickerGroups }}
-    composer={{ kind: "chat", onSubmit: say, running: working, maxLength: 400, placeholder: "Type what the passenger would say" }}
+    picker={null}
+    panel={resetError ? <p className="agentcol__note notice" data-tone="warn" role="status" data-testid="reset-error"><span className="notice__body">Local clear only. {resetError}</span></p> : null}
+    composer={{ kind: "chat", value: draft, onChange: setDraft, onSubmit: () => say(draft), running: working, maxLength: 400, multiLine: true, placeholder: "Type what the passenger would say", suggestions: { label: "All prompts", items: prompts }, step: { disabled: !stepEnabled, onStep: () => { if (stepEnabled) live.stepForward(); }, title: stepEnabled ? "Reveal one entry from the current run; sends nothing" : live.held ? "The current step is held; answer its elicitation before revealing another entry" : "Available while an existing run is paused with another entry to reveal" } }}
   />;
   // The verdict follows the recorded run only after every recorded hop has been revealed.
   // A malformed terminal run has no answer hop, so the controller's full-done state is the gate.
@@ -144,7 +193,7 @@ export default function AgentRunTab({ resetKey = 0, modeChanged = async () => {}
   const shell = shellBar ?? { brand: { mark: "EL", name: "MCP Elicitation LAB" } };
   const intro = {
     title: "MCP elicitation, from request to answer",
-    summary: "See how an MCP server pauses a tool call to ask the person for information or an out-of-band action. Pick a prompt, follow the recorded wire messages, and inspect only the evidence that run produced.",
+    summary: "An MCP server can pause a tool call to ask you for missing details in form mode, or permission to visit its own page in URL mode. You can accept, decline or cancel; your answer returns to the server so the same tool call can continue. Pick a prompt, follow the recorded wire messages, and inspect only the evidence that run produced.",
     steps: [
       { label: "Ask", text: "A passenger prompt selects one of this lab’s five existing scenarios." },
       { label: "Elicit", text: "The local MCP server requests a form or URL-mode interaction when the scenario needs it." },
@@ -161,17 +210,22 @@ export default function AgentRunTab({ resetKey = 0, modeChanged = async () => {}
     step: (hop) => hop.kind === "agent-reply" ? "The derived answer shown to the passenger" : hop.request?.text?.includes("elicitation/create") ? "The server asks the client to elicit from the person" : "A recorded message on the lab-local MCP wire",
   };
 
-  return <ConsoleViews
+  return <>
+    <ConsoleViews
     labId="mcp-elicitation-lab"
     prompts={prompts}
     busy={working}
+    onFill={setDraft}
     onAsk={say}
     shellBar={shell}
     agent={agent}
+    usedPrompts={turns.map((turn) => turn.you)}
     run={{ hops: consoleData.hops, shown: live.shown, live, selected, onSelect: setSelected, runKey: run?.id ?? "", JsonView: Json, decision, mode: run?.source ?? "mock" }}
-    layoutProps={{ labId: "mcp-elicitation-lab", evidence, onStartOver: startOver }}
+    // ClientDialog answers this elicitation; it is not the shared kit's approval-hold dialog.
+    layoutProps={{ labId: "mcp-elicitation-lab", evidence, onStartOver: startOver, denyHeld: parked ? null : undefined }}
     details={(slot) => <main className="agent-details" id="main" data-testid="agent-details">{slot}</main>}
     intro={intro}
-  />;
+    />
+  </>;
 }
 export { resetServer, REAL_SERVER };

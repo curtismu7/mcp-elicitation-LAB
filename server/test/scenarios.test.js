@@ -31,7 +31,7 @@ describe('the three actions on the wire', () => {
   it('accept carries content for a form and none for a URL; decline and cancel carry none', async () => {
     const lab = createLab();
     const result = async (id) => (await lab.start({ scenarioId: id, autopilot: true })).transcript.find((m) => m.dir === 'client→server' && m.kind === 'response')?.json.result;
-    expect(await result('form-accept')).toMatchObject({ action: 'accept', content: { partySize: 4 } });
+    expect(await result('form-accept')).toMatchObject({ action: 'accept', content: { travelers: 4 } });
     expect(await result('url-create')).toEqual({ action: 'accept' });
     expect(await result('form-decline')).toEqual({ action: 'decline' });
     expect(await result('form-cancel')).toEqual({ action: 'cancel' });
@@ -67,12 +67,12 @@ describe('the interactive client: it parks until the person decides', () => {
     const r = await lab.start({ scenarioId: 'form-accept' });
     expect(r.status).toBe('awaiting_user');
     expect(r.pending).toMatchObject({ kind: 'form', server: { name: 'Example Concierge MCP (mock)' }, buttons: ['accept', 'decline', 'cancel'] });
-    expect(r.pending.fields.find((f) => f.name === 'partySize').default).toBe(2); // defaults are pre-populated
-    const bad = await lab.respond(r.id, { action: 'accept', content: { partySize: 99, date: 'tomorrow' } });
+    expect(r.pending.fields.find((f) => f.name === 'travelers').default).toBe(1); // defaults are pre-populated
+    const bad = await lab.respond(r.id, { action: 'accept', content: { travelers: 99, date: 'tomorrow' } });
     expect(bad.status).toBe('awaiting_user');
-    expect(bad.pending.errors).toMatchObject({ partySize: 'At most 12', date: 'Not a valid date' });
+    expect(bad.pending.errors).toMatchObject({ travelers: 'At most 9', date: 'Not a valid date' });
     expect(bad.transcript.filter((m) => m.method === 'elicitation/create')).toHaveLength(1); // nothing was sent to the server
-    const ok = await lab.respond(r.id, { action: 'accept', content: { partySize: 3, date: '2026-12-24' } });
+    const ok = await lab.respond(r.id, { action: 'accept', content: { travelers: 3, date: '2026-12-24' } });
     expect(ok.status).toBe('done');
     expect(ok.outcome).toContain('Booked 3');
   });
