@@ -193,7 +193,7 @@ export default function AgentRunTab({ resetKey = 0, resetRequestRef = null, mode
   const shell = shellBar ?? { brand: { mark: "EL", name: "MCP Elicitation LAB" } };
   const intro = {
     title: "MCP elicitation, from request to answer",
-    summary: "An MCP server can pause a tool call to ask you for missing details in form mode, or permission to visit its own page in URL mode. You can accept, decline or cancel; your answer returns to the server so the same tool call can continue. Pick a prompt, follow the recorded wire messages, and inspect only the evidence that run produced.",
+    summary: "Elicitation means the MCP server can pause a tool call to ask you for missing details or an out-of-band interaction. In form mode, it asks for structured input; in URL mode, it asks permission to visit its own page. You can accept, decline or cancel; your answer returns to the server so the same tool call can continue. Pick a prompt, follow the recorded wire messages, and inspect only the evidence that run produced.",
     steps: [
       { label: "Ask", text: "A passenger prompt selects one of this lab’s five existing scenarios." },
       { label: "Elicit", text: "The local MCP server requests a form or URL-mode interaction when the scenario needs it." },

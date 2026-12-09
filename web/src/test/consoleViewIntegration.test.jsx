@@ -110,6 +110,23 @@ describe("published Console and unchanged Details lab integration", () => {
     expect(screen.getAllByRole("combobox", { name: "All prompts" })).toHaveLength(1);
   });
 
+  it("uses the kit's light branded shell on Console and the lab brand on Details", () => {
+    mount();
+    expect(screen.getByTestId("shell-bar")).toHaveClass("shell-bar--console");
+    fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+    expect(screen.getByTestId("shell-bar")).not.toHaveClass("shell-bar--console");
+    expect(screen.getByTestId("shell-brand")).toHaveTextContent("MCP Elicitation LAB");
+  });
+
+  it("keeps the light Ping Identity branding when the lab supplies navigation", () => {
+    mount({ shellBar: { brand: { mark: "EL", name: "MCP Elicitation LAB" }, nav: { items: [{ id: "agent", label: "Agent run" }], current: "agent", onSelect: vi.fn() }, onReset: vi.fn() } });
+    expect(screen.getByTestId("shell-bar")).toHaveClass("shell-bar--console");
+    expect(screen.getByRole("img", { name: "Ping Identity" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Agent run" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+    expect(screen.getByTestId("shell-bar")).not.toHaveClass("shell-bar--console");
+  });
+
   it("resolves the kit logo to the root SVG at a trailing-slash proxy URL", () => {
     const base = document.createElement("base");
     base.href = "/";
