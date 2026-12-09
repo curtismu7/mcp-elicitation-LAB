@@ -215,7 +215,7 @@ export function createLab({ now = () => new Date() } = {}) {
 
   function view(run) {
     const { id, scenarioId, status, user, caps, traceId, startedAt, transcript, findings, flags, pending, outcome } = run;
-    return { id, scenarioId, status, user, caps, traceId, startedAt, transcript, findings, flags, pending, outcome };
+    return { id, scenarioId, status, user, caps, traceId, startedAt, transcript, findings, flags, pending, outcome, source: 'mock' };
   }
 
   return { start, respond, get: (id) => (runs.has(id) ? view(runs.get(id)) : null), list: () => [...runs.values()].reverse().map(view), reset() { runs.clear(); ctxs.clear(); return { reset: true }; } };

@@ -1,146 +1,57 @@
-// Agent run tab: a chat with Emma Hartley's passenger-chat-agent over the lab's REAL SDK wire
-// (chat-first conversion, docs/specs/2026-12-05-chat-first-conversion.md; criterion 21 now that an
-// agent story exists on this lab's own wire). A prompt runs one real-mode scenario: the run parks
-// at a real elicitation/create and the SAME ClientDialog the Scenarios tab uses is shown in the
-// chat to answer it. The reply is derived from the run's own outcome — nothing invented. The 19
-// teaching scenarios stay on the Scenarios tab, unchanged.
-import { useEffect, useMemo, useState } from "react";
+// One agent and one recorded run feed Console and the unchanged Agent + Evidence Details page.
+// All Console markup, styling and view memory belong to the byte-pinned shared kit.
+import { useEffect, useMemo, useRef, useState } from "react";
 import AgentColumn from "./agent-run/AgentColumn.jsx";
 import EvidenceColumn from "./agent-run/EvidenceColumn.jsx";
-import AgentRunLayout from "./agent-run/AgentRunLayout.jsx";
+import ConsoleViews, { nextConsoleStep } from "./agent-run/ConsoleViews.jsx";
 import useRevealedHops from "./agent-run/useRevealedHops.js";
 import { nowOf } from "./agent-run/nowLine.js";
 import { governanceOf } from "./agent-run/governance.js";
 import { Json } from "./components/JsonPane.jsx";
 import ClientDialog from "./ClientDialog.jsx";
 import { AIRLINE } from "./brand/airlineBrand.js";
-import { enrichHop, redact } from "./vendor/hopDetail.mjs";
-import { recordedDetail } from "./evidence/calls.js";
+import { CONSOLE_PROMPT_GROUPS, REAL_SERVER, caseFor, consoleDataOf } from "./consoleData.js";
 import { startRun, respond as apiRespond, resetServer, postMode, getInfo } from "./api.js";
 
-const REAL_SERVER = { name: "Example Concierge MCP (real SDK)", version: "0.1.0" };
-// Use the kit's existing lanes. The shared hop-detail names adapter supplies the
-// lab's actor names to teaching text; neither the registry nor pinned views change.
-const CLIENT = "agent";
-const SERVER = "mcp";
-const names = { [CLIENT]: { label: "MCP client", article: "the" }, [SERVER]: { label: "MCP server", article: "the" }, page: "person" };
+export { caseFor, consoleDataOf, hopsOf, outcomeOf, promptOf, replyOf } from "./consoleData.js";
 
-// One outcome feeds the chat, the refusal/failure's resulting response hop and the answer hop.
-// Earlier valid setup exchanges stay ok (done/Sent), not retroactively denied. The recorded
-// elicitation action, not prose, decides a person's refusal. Only the tools/call's own well-formed
-// response can complete it: an initialize response, another request ID or a bare envelope cannot.
-const toolOutcomeOf = (run) => {
-  const call = (run?.transcript ?? []).findLast((m) => m.dir === "client→server" && m.method === "tools/call" && ["string", "number"].includes(typeof m.json?.id));
-  if (!call) return { failed: true, response: null };
-  const candidate = (run?.transcript ?? []).find((m) => m.n > call.n && m.dir === "server→client" && ["response", "error"].includes(m.kind) && m.json?.id === call.json.id);
-  const response = candidate;
-  const shape = ["response", "error"].includes(response?.kind) && (
-    (response.kind === "error" && response.json?.error != null && !Object.hasOwn(response.json, "result"))
-    || (response.kind === "response" && response.json?.result != null && typeof response.json.result === "object" && !Array.isArray(response.json.result) && !Object.hasOwn(response.json, "error"))
-  );
-  return { failed: !shape, response: shape ? response : null, candidate };
-};
-export function outcomeOf(run) {
-  const text = String(run?.outcome ?? "");
-  const { failed: malformed, response } = toolOutcomeOf(run);
-  const complete = run?.status === "done" || run?.status === "failed";
-  const failed = run?.status === "failed" || /The call failed on the real wire/i.test(text) || (complete && (malformed || !text.trim()));
-  const answer = [...(run?.transcript ?? [])].reverse().find((m) => m.dir === "client→server" && m.kind === "response" && ["decline", "cancel"].includes(m.json?.result?.action));
-  const isError = response?.kind === "error" || response?.json?.result?.isError === true;
-  const denied = !failed && (Boolean(answer) || /declined|refused|not connected|dead|chose (decline|cancel)|dismissed without a choice/i.test(text));
-  const failedOutcome = failed || (isError && !denied);
-  return { outcome: failedOutcome ? "ERROR" : denied ? "DENY" : "PERMIT", verdict: failedOutcome ? "error" : denied ? "deny" : "ok" };
-}
-
-// The three fleet prompts and two MCP-specific cases, mapped to the real scenarios.
-export const promptOf = (sc) => {
-  if (sc.id === "form-accept-real") return "Show my trip";
-  if (sc.id === "url-create-real") return "Store my API key";
-  if (sc.id === "bad-leaky-url-real") return "Replay that credential an hour later";
-  if (sc.id === "bad-password-real") return "Ask me for my password in a form";
-  if (sc.id === "form-only-refusal-real") return "Ask for URL mode with a form-only client";
-  return sc.title;
-};
-
-// Typed text -> a real scenario id. Unknown or two readings: null (the agent asks, nothing runs).
-export function caseFor(text) {
-  const t = String(text ?? "").toLowerCase();
-  const asksTrip = /\b(show|see|view|look up)\b.*\b(trip|itinerary|booking|flight|reservation)\b|\bbook\b.*\b(flight|trip|reservation)\b|\bmy trip\b/.test(t);
-  const asksKey = /\b(store|save|api key|set.?up.?key)\b/.test(t) && /\bkey\b/.test(t);
-  const asksReplay = /\b(replay|replay that|captured credential|stolen token|reuse)\b/.test(t);
-  const asksPassword = /\b(password)\b/.test(t) && /\b(form|ask)\b/.test(t);
-  const asksFormOnly = /\b(form.only)\b/.test(t) || (/\burl\s*mode\b/.test(t) && /\b(form|ask)\b/.test(t));
-  const hits = [asksTrip, asksKey, asksReplay, asksPassword, asksFormOnly].filter(Boolean).length;
-  if (hits > 1) return null;
-  if (asksTrip) return "form-accept-real";
-  if (asksKey) return "url-create-real";
-  if (asksReplay) return "bad-leaky-url-real";
-  if (asksPassword) return "bad-password-real";
-  if (asksFormOnly) return "form-only-refusal-real";
-  return null;
-}
-
-// The reply is derived from the run (guide rule). The real run's own outcome text is the answer.
-export function replyOf(run) {
-  if (!run?.outcome && !["done", "failed"].includes(run?.status)) return null;
-  const result = outcomeOf(run);
-  const raw = run.outcome || "The run failed. Nothing is claimed.";
-  // One safe reply feeds chat, the answer hop and exported turns: protocol-only masking is not
-  // enough when the tool outcome echoes a URL or token.
-  const text = recordedDetail(redact(raw, "", run.source === "real" ? "redact" : "raw"));
-  return { who: result.outcome === "ERROR" ? "Lab server" : "Agent", outcome: result.outcome, text };
-}
-
-// Hops for the evidence views, read from the run's transcript (what actually crossed the wire).
-export function hopsOf(run) {
-  const hops = [];
-  const result = outcomeOf(run);
-  const tool = toolOutcomeOf(run);
-  const toolCallN = (run?.transcript ?? []).findLast((candidate) => candidate.dir === "client→server" && candidate.method === "tools/call")?.n;
-  const terminalFallback = (run?.transcript ?? []).findLast((m) => m.dir === "server→client" && ["response", "error"].includes(m.kind) && m.n > (toolCallN ?? -Infinity));
-  const catalog = { kinds: {
-    request: { title: "{From} sends {to} an MCP message", fact: "Local MCP SDK protocol exchange; no Ping gateway or policy decision ran.", spec: { none: true, why: "{From} is the local requester; {to} is the local receiver of this MCP protocol exchange.", failure: "The MCP exchange failed." } },
-    response: { title: "{From} answers {to}", fact: "Local MCP SDK protocol exchange; no Ping gateway or policy decision ran.", spec: { none: true, why: "{From} is the local responder; {to} is the local receiver. This is not a Ping policy decision.", failure: "The MCP response carries an error or refusal." } },
-  } };
-  for (const m of run.transcript ?? []) {
-    if (m.kind === "note" || m.dir === "person" || m.dir === "browser") continue;
-    const from = m.dir === "client→server" ? CLIENT : SERVER;
-    const kind = m.kind === "error" || m.json?.result?.isError === true;
-    const terminal = m === tool.candidate;
-    const terminalMissing = tool.candidate == null && m === terminalFallback;
-    const refusal = m.dir === "client→server" && m.kind === "response" && ["decline", "cancel"].includes(m.json?.result?.action) && result.verdict === "deny";
-    const verdict = (m.dir === "server→client" && (terminal || terminalMissing) && result.verdict !== "ok") || refusal || kind ? result.verdict : "ok";
-    hops.push(enrichHop({
-      n: m.n, kind: ["response", "error"].includes(m.kind) ? "response" : "request",
-      label: m.method ?? (m.kind === "response" || m.kind === "error" ? "Response" : "Message"),
-      from, to: m.dir === "client→server" ? SERVER : CLIENT,
-      verdict, mock: run.source !== "real", source: run.source,
-      // The shared detail redactor also masks URL userinfo in text; keep saved hops identical to
-      // what the on-screen form safely lets a presenter copy, rather than exposing it on export.
-      request: { text: recordedDetail(JSON.stringify(m.json ?? {}, null, 2)) }, response: null,
-      fact: "Local MCP SDK protocol exchange; no Ping gateway or policy decision ran.",
-    }, catalog, {}, { names }));
-  }
-  // This summary comes from the run record, not a response received over HTTP. Never invent
-  // a transport status: refuse is an honest outcome too. The MCP response stays in its own hop.
-  const reply = replyOf(run);
-  if (reply) hops.push({ n: Math.max(0, ...(run.transcript ?? []).map((m) => Number.isFinite(m.n) ? m.n : 0)) + 1, kind: "agent-reply", title: "The answer", label: "The answer", narrative: "The answer", from: CLIENT, to: "page", verdict: result.verdict, mock: run.source !== "real", source: run.source, request: { text: `Run outcome: ${reply.text}` }, response: null, fact: `Run outcome: ${reply.text}` });
-  return hops;
-}
-
-export default function AgentRunTab({ resetKey = 0, modeChanged = async () => {}, runActive = () => {} }) {
+export default function AgentRunTab({ resetKey = 0, resetRequestRef = null, modeChanged = async () => {}, runActive = () => {}, shellBar = null }) {
   const [turns, setTurns] = useState([]);
+  const [draft, setDraft] = useState("");
   const [run, setRun] = useState(null);
   const [selected, setSelected] = useState(null);
   const [busy, setBusy] = useState(false);
-  const live = useRevealedHops({ hops: run ? hopsOf(run) : [], runKey: run?.id ?? "" });
+  const [resetError, setResetError] = useState("");
+  const [resetPending, setResetPending] = useState(false);
+  const resetListening = useRef(null);
+  const generation = useRef(0);
+  const resetting = useRef(null);
+  const consoleData = consoleDataOf(run);
+  // A form answer changes this same run from parked to terminal and appends its recorded hops.
+  // Start that second phase fresh: useRevealedHops grows a same-key list only after a held hop,
+  // while this lab's ClientDialog owns waiting instead of emitting held evidence.
+  const live = useRevealedHops({ hops: consoleData.hops, runKey: run ? `${run.id}:${run.status === "awaiting_user" ? "parked" : "complete"}` : "" });
   useEffect(() => { if (live.last) setSelected(live.last.n); }, [live.revealed, run?.id]);
 
-  // Reset: the header button bumps resetKey; the chat starts over.
   useEffect(() => {
     if (!resetKey) return;
-    setTurns([]); setRun(null); setSelected(null);
+    generation.current += 1;
+    setTurns([]); setRun(null); setSelected(null); setBusy(false);
   }, [resetKey]);
+
+  useEffect(() => {
+    const request = resetRequestRef?.current;
+    if (request && resetListening.current !== request) {
+      // App publishes this before the TopMenu bridge dispatch, including a park Reset
+      // without a live hold. Observe the same request: neither clear nor fail twice.
+      resetListening.current = request;
+      request.then(() => {
+        if (resetListening.current === request) setResetError("");
+      }, (e) => {
+        if (resetListening.current === request) setResetError(`Reset failed: ${e?.message || e}`);
+      });
+    }
+  });
 
   const cast = useMemo(() => ({
     brand: AIRLINE.name,
@@ -148,107 +59,173 @@ export default function AgentRunTab({ resetKey = 0, modeChanged = async () => {}
     person: "Emma Hartley",
   }), []);
 
-  // One turn = one real run. The chat IS the real wire, so the workspace is switched to real
-  // before the first run (the Scenarios tab keeps its own mode). The person answers the parked
-  // elicitation in the chat.
-  const ensureReal = async () => {
+  // The prompt is visible before the optional mode change. The page follows the server's reply,
+  // never a premature local Real label. The person answers the parked elicitation in this chat.
+  const ensureReal = async (requestedGeneration) => {
     const info = await getInfo();
+    if (generation.current !== requestedGeneration) return false;
     if (info?.source !== "real") {
-      // The prompt is already visibly working, so the modal is suppressed before writing the
-      // optional remembered flag and before the mode changes, even with blocked storage.
       runActive(true);
       const reply = await postMode("real");
-      try { sessionStorage.setItem("mel-mode-seen-real", "1"); } catch { /* suppress still protects the run */ }
-      // The scenario id, scenario list and diagram all move to Real after the successful reply.
+      if (generation.current === requestedGeneration) {
+        try { sessionStorage.setItem("mel-mode-seen-real", "1"); } catch { /* suppress still protects the run */ }
+      }
+      // Reset preserves the server's mode, so even a cancelled prompt's successful reply
+      // reconciles App. The generation check below still refuses to continue the old run.
       await modeChanged(reply.source);
+      if (generation.current !== requestedGeneration) return false;
     }
+    return true;
   };
   const say = async (text) => {
+    if (resetPending) return;
     const id = Date.now();
-    const scId = caseFor(text);
+    const requestedGeneration = ++generation.current;
+    const scenarioId = caseFor(text);
     setTurns((t) => [...t, { id, you: text, working: true }]);
     setSelected(null);
-    if (!scId) {
+    if (!scenarioId) {
       setTurns((t) => t.map((x) => (x.id === id ? { id, you: text, who: "Agent", outcome: null, text: "I can book a flight (a form elicitation), take an API key on the server's own page (URL mode), or replay a captured credential. Try: \"Show my trip\", \"Store my API key\", or \"Replay that credential an hour later\"." } : x)));
       return;
     }
     setBusy(true);
     setRun(null); // A new prompt must never inherit the previous run's successful evidence.
     try {
-      await ensureReal();
-      const r = await startRun({ scenarioId: scId });
+      if (!await ensureReal(requestedGeneration) || generation.current !== requestedGeneration) return;
+      const r = await startRun({ scenarioId });
+      if (generation.current !== requestedGeneration) return;
       setRun(r);
-      // A run that finished without parking (autopilot-style, or a run the server returned done)
-      // completes its turn right here; a parked run keeps working until the person answers.
       const doneNow = r.status !== "awaiting_user";
-      const rep = doneNow ? replyOf(r) : null;
-      setTurns((t) => t.map((x) => (x.id === id ? { ...x, runId: r.id, status: r.status, working: !doneNow, ...(doneNow ? { who: rep?.who ?? "Agent", outcome: rep?.outcome ?? null, text: rep?.text ?? r.outcome ?? "", governance: governanceOf(hopsOf(r)) } : {}) } : x)));
+      const rep = doneNow ? consoleDataOf(r).reply : null;
+      setTurns((t) => t.map((x) => (x.id === id ? { ...x, runId: r.id, status: r.status, working: !doneNow, ...(doneNow ? { who: rep?.who ?? "Agent", outcome: rep?.outcome ?? null, text: rep?.text ?? r.outcome ?? "", governance: governanceOf(consoleDataOf(r).hops) } : {}) } : x)));
     } catch (e) {
+      if (generation.current !== requestedGeneration) return;
       setTurns((t) => t.map((x) => (x.id === id ? { id, you: text, who: "Lab server", outcome: "ERROR", text: `The lab did not answer: ${e.message}. Nothing is claimed about the call.` } : x)));
+    } finally {
+      if (generation.current === requestedGeneration) setBusy(false);
     }
-    setBusy(false);
   };
 
-  // The person answered the parked elicitation: hand it to the lab, the run continues to done.
+  const startOver = () => {
+    if (resetPending) return resetting.current || resetRequestRef?.current || Promise.resolve(false);
+    // Always clear locally, including when App already owns the one shared server request.
+    generation.current += 1;
+    setTurns([]); setRun(null); setSelected(null); setBusy(false); setDraft(""); setResetPending(true);
+    const request = resetRequestRef?.current || (resetting.current = resetServer());
+    resetting.current = request;
+    // Publish the fallback request even when no ref was supplied: both signal the same clear.
+    if (resetRequestRef) resetRequestRef.current = request;
+    // App can start the request before the bridge arrives. Add the persistent wrapper
+    // status to that same promise instead of dropping the outcome or clearing twice.
+    return request.then(() => {
+      if (resetting.current === request) {
+        resetting.current = null;
+        if (resetRequestRef?.current === request) resetRequestRef.current = null;
+        setResetPending(false); setResetError("");
+      }
+      return true;
+    }, (e) => {
+      if (resetting.current === request) {
+        resetting.current = null;
+        if (resetRequestRef?.current === request) resetRequestRef.current = null;
+        setResetPending(false);
+        // Start over clears the old chat immediately, including the kit's transient note.
+        // Keep a server refusal visible on this wrapper's new empty chat instead.
+        setResetError(`Reset failed: ${e?.message || e}`);
+      }
+      return false;
+    });
+  };
+
+
   const answer = async (action, content) => {
     if (!run) return;
+    const requestedGeneration = generation.current;
     setBusy(true);
     try {
       const r = await apiRespond(run.id, action, content);
+      if (generation.current !== requestedGeneration) return;
       setRun(r);
-      const rep = replyOf(r);
-      // A schema error can park the SAME run again with no outcome. Keep its turn working and
-      // the corrected form in the chat: there is no agent answer to display yet.
-      setTurns((t) => t.map((x) => (x.runId === r.id ? { ...x, working: !rep, ...(rep ? { who: rep.who, outcome: rep.outcome, text: rep.text, governance: governanceOf(hopsOf(r)), status: r.status } : {}) } : x)));
+      const data = consoleDataOf(r);
+      const rep = data.reply;
+      // A schema error can park the SAME run again with no outcome. Keep its form working.
+      setTurns((t) => t.map((x) => (x.runId === r.id ? { ...x, working: !rep, ...(rep ? { who: rep.who, outcome: rep.outcome, text: rep.text, governance: governanceOf(data.hops), status: r.status } : {}) } : x)));
     } catch (e) {
-      setRun(null); // A failed response submission has no completed run or successful evidence.
+      if (generation.current !== requestedGeneration) return;
+      setRun(null);
       setSelected(null);
       setTurns((t) => t.map((x) => (x.runId === run.id ? { ...x, working: false, who: "Lab server", outcome: "ERROR", text: `The answer did not reach the lab: ${e.message}` } : x)));
+    } finally {
+      if (generation.current === requestedGeneration) setBusy(false);
     }
-    setBusy(false);
   };
 
-  // The latest parked run owns the dialog; its turn stays "working" until the run completes.
   const parked = run?.status === "awaiting_user" ? run : null;
   const last = turns[turns.length - 1];
   const lastReply = last && !last.working ? last : null;
-  const working = Boolean(last?.working) || live.playing || busy;
-  // While the Agent's run is on screen it owns the page, including its acknowledgement. This is
-  // the pinned modal's public suppress API and also works when sessionStorage is unavailable.
+  const working = Boolean(last?.working) || live.playing || busy || resetPending;
   useEffect(() => { runActive(Boolean(run) || Boolean(last?.working) || busy); return () => runActive(false); }, [run, last, busy, runActive]);
-  const hops = run ? hopsOf(run) : [];
+  const prompts = CONSOLE_PROMPT_GROUPS.flatMap((group) => group.items.map((item) => ({ ...item, category: group.label })));
+  // One visible composer select survives both Console and Details; the Console CSS hides the other picker slot.
+  const stepEnabled = nextConsoleStep({ hops: consoleData.hops, live });
+  const agent = <AgentColumn
+    agent={{ initials: "AI", name: cast.agent, actingFor: `${cast.person} · ${cast.brand}` }}
+    now={parked && !busy ? { state: "waiting", text: "Waiting for your answer", announce: true } : nowOf(live)}
+    live={live}
+    status={working && !parked ? "running" : parked ? "waiting" : live.held ? "held" : lastReply ? (lastReply.outcome === "DENY" ? "refused" : "done") : "ready"}
+    starter={{ title: `${cast.agent} at ${cast.brand}`, blurb: "Ask in your own words. Each prompt runs the lab's real SDK wire — a real elicitation/create comes back and you answer it right here. Show details draws every hop." }}
+    turns={turns}
+    scrollKey={last?.id}
+    beat={parked ? <div className="chat-elicit" data-testid="chat-elicit"><ClientDialog pending={parked.pending} onRespond={(action, content) => answer(action, content)} busy={busy} /></div> : null}
+    picker={null}
+    panel={resetError ? <p className="agentcol__note notice" data-tone="warn" role="status" data-testid="reset-error"><span className="notice__body">Local clear only. {resetError}</span></p> : null}
+    composer={{ kind: "chat", value: draft, onChange: setDraft, onSubmit: () => say(draft), running: working, maxLength: 400, multiLine: true, placeholder: "Type what the passenger would say", suggestions: { label: "All prompts", items: prompts }, step: { disabled: !stepEnabled, onStep: () => { if (stepEnabled) live.stepForward(); }, title: stepEnabled ? "Reveal one entry from the current run; sends nothing" : live.held ? "The current step is held; answer its elicitation before revealing another entry" : "Available while an existing run is paused with another entry to reveal" } }}
+  />;
+  // The verdict follows the recorded run only after every recorded hop has been revealed.
+  // A malformed terminal run has no answer hop, so the controller's full-done state is the gate.
+  const decision = live.done && lastReply?.outcome ? { outcome: lastReply.outcome, text: lastReply.text } : null;
+  const evidence = <EvidenceColumn
+    views={["sequence", "reel", "topology", "tokens", "flow"]}
+    hops={consoleData.hops} shown={live.shown} started={live.revealed > 0} selected={selected} onSelect={setSelected} onCloseDetail={() => setSelected(null)}
+    working={live.playing} JsonView={Json} onReplay={live.replay} saveTurns={turns.slice(-1)} runKey={run?.id ?? ""}
+    decision={decision}
+  />;
+  const shell = shellBar ?? { brand: { mark: "EL", name: "MCP Elicitation LAB" } };
+  const intro = {
+    title: "MCP elicitation, from request to answer",
+    summary: "An MCP server can pause a tool call to ask you for missing details in form mode, or permission to visit its own page in URL mode. You can accept, decline or cancel; your answer returns to the server so the same tool call can continue. Pick a prompt, follow the recorded wire messages, and inspect only the evidence that run produced.",
+    steps: [
+      { label: "Ask", text: "A passenger prompt selects one of this lab’s five existing scenarios." },
+      { label: "Elicit", text: "The local MCP server requests a form or URL-mode interaction when the scenario needs it." },
+      { label: "Respond", text: "The client sends your answer over the same lab-local MCP wire." },
+      { label: "Inspect", text: "Trace entries, tokens and the request flow come from that same run record." },
+    ],
+    apis: [
+      { term: "tools/call", description: "The client asks the MCP server to run the selected scenario’s tool." },
+      { term: "elicitation/create", description: "The server asks the client for form input or an out-of-band URL interaction during that tool call." },
+      { term: "Form mode", description: "Structured fields are answered in the client dialog; sensitive values are not placed in a URL." },
+      { term: "URL mode", description: "The person acts on the server’s own lab page; this lab never opens a real external URL." },
+    ],
+    help: { href: "https://modelcontextprotocol.io/specification/2025-06-18/client/elicitation", label: "MCP elicitation specification" },
+    step: (hop) => hop.kind === "agent-reply" ? "The derived answer shown to the passenger" : hop.request?.text?.includes("elicitation/create") ? "The server asks the client to elicit from the person" : "A recorded message on the lab-local MCP wire",
+  };
 
-  const pickerGroups = [
-    { label: "Runs here", items: ["form-accept-real", "url-create-real", "bad-leaky-url-real"].map((id) => {
-      const text = promptOf({ id });
-      return { id, text, onPick: () => say(text) };
-    }) },
-    { label: "Try a case that stops", items: [
-      { id: "bad-password-real", text: promptOf({ id: "bad-password-real" }), onPick: () => say(promptOf({ id: "bad-password-real" })) },
-      { id: "form-only-refusal-real", text: promptOf({ id: "form-only-refusal-real" }), onPick: () => say(promptOf({ id: "form-only-refusal-real" })) },
-    ] },
-  ];
-
-  return (
-    <AgentRunLayout
-      agent={<AgentColumn
-        agent={{ initials: "AI", name: cast.agent, actingFor: `${cast.person} · ${cast.brand}` }}
-        now={nowOf(live)}
-        status={working ? "running" : live.held ? "held" : lastReply ? (lastReply.outcome === "DENY" ? "refused" : "done") : "ready"}
-        starter={{ title: `${cast.agent} at ${cast.brand}`, blurb: "Ask in your own words. Each prompt runs the lab's real SDK wire — a real elicitation/create comes back and you answer it right here. The evidence column draws every hop." }}
-        turns={turns}
-        scrollKey={last?.id}
-        beat={parked ? <div className="chat-elicit" data-testid="chat-elicit"><ClientDialog pending={parked.pending} onRespond={(action, content) => answer(action, content)} busy={busy} /></div> : null}
-        picker={{ heading: "All prompts", label: "All prompts", fillInput: true, groups: pickerGroups }}
-        composer={{ kind: "chat", onSubmit: say, running: working, maxLength: 400, multiLine: true, placeholder: "Type what the passenger would say" }}
-      />}
-      evidence={<EvidenceColumn
-        views={["sequence", "reel", "topology", "tokens", "flow"]}
-        hops={hops} shown={live.shown} started={live.revealed > 0} selected={selected} onSelect={setSelected} onCloseDetail={() => setSelected(null)}
-        working={live.playing} JsonView={Json} onReplay={live.replay} saveTurns={turns.slice(-1)} runKey={run?.id ?? ""}
-        decision={lastReply && lastReply.outcome ? { outcome: lastReply.outcome, text: lastReply.text } : null}
-      />}
+  return <>
+    <ConsoleViews
+    labId="mcp-elicitation-lab"
+    prompts={prompts}
+    busy={working}
+    onFill={setDraft}
+    onAsk={say}
+    shellBar={shell}
+    agent={agent}
+    usedPrompts={turns.map((turn) => turn.you)}
+    run={{ hops: consoleData.hops, shown: live.shown, live, selected, onSelect: setSelected, runKey: run?.id ?? "", JsonView: Json, decision, mode: run?.source ?? "mock" }}
+    // ClientDialog answers this elicitation; it is not the shared kit's approval-hold dialog.
+    layoutProps={{ labId: "mcp-elicitation-lab", evidence, onStartOver: startOver, denyHeld: parked ? null : undefined }}
+    details={(slot) => <main className="agent-details" id="main" data-testid="agent-details">{slot}</main>}
+    intro={intro}
     />
-  );
+  </>;
 }
 export { resetServer, REAL_SERVER };

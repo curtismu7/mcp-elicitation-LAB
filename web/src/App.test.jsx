@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, fireEvent, waitFor, cleanup, within } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, cleanup, within, act } from "@testing-library/react";
 import App, { MOCK_LINE } from "./App.jsx";
 import { buildGraph, linkOf } from "./FlowDiagram.jsx";
 import { forgetWorkspace, workspaceId } from "./workspace.js";
@@ -81,20 +81,28 @@ describe("App", () => {
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("composer-input")).toBeInTheDocument());
     expect(screen.getByTestId("composer-input").tagName).toBe("TEXTAREA");
-    const explanation = screen.getByRole("region", { name: "How elicitation works" });
+    const explanation = screen.getByTestId("console-view").querySelector(".console-summary");
     expect(explanation).toHaveTextContent("pause a tool call");
     expect(explanation).toHaveTextContent("form mode");
     expect(explanation).toHaveTextContent("URL mode");
     expect(explanation).toHaveTextContent("accept, decline or cancel");
     expect(explanation).toHaveTextContent("the same tool call can continue");
     expect(explanation.compareDocumentPosition(screen.getByTestId("agent-column")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(document.querySelector("header.shell-bar")).queryByText("How elicitation works")).toBeNull();
+    expect(within(document.querySelector("header.shell-bar")).queryByText("How the agent works")).toBeNull();
     expect(screen.getByTestId("mode-modal")).toHaveAttribute("data-mode", "mock");
     expect(screen.getByTestId("mode-modal")).toHaveTextContent(/MOCK mode, simulated/);
     fireEvent.click(screen.getByTestId("mode-modal-ok"));
     expect(screen.queryByTestId("mode-modal")).toBeNull();
+    // The visible phone navigation uses the same route as an address-bar hash.
+    fireEvent.click(screen.getByTestId("menu-button"));
+    fireEvent.click(screen.getByTestId("sheet-nav-scenarios"));
+    expect(screen.queryByTestId("menu-sheet")).toBeNull();
+    expect(screen.getByRole("link", { name: "Scenarios", current: "page" })).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("menu-button"));
+    fireEvent.click(screen.getByTestId("sheet-nav-agent"));
+    expect(screen.getByTestId("console-view")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("link", { name: "Scenarios", exact: true }));
     // the Scenarios tab keeps the teaching page: grouped scenarios, talk track, spec basis
-    window.location.hash = "#scenarios";
     expect(await screen.findByRole("group", { name: "Server breaks a rule" })).toBeInTheDocument();
     await waitFor(() => expect(screen.getByText(/Spec basis/)).toBeInTheDocument());
     expect(screen.getAllByText(/UNVERIFIED/).length).toBeGreaterThanOrEqual(1);
@@ -289,7 +297,178 @@ describe("Reset and the diagram", () => {
     expect(screen.queryByLabelText("Protocol transcript")).not.toBeInTheDocument();
     await waitFor(() => expect(calls.some((c) => c.url === "/api/reset")).toBe(true));
     await waitFor(() => expect(screen.getByText(/Reset: your workspace's runs are cleared/)).toBeInTheDocument());
+    expect(calls.filter((c) => c.url === "/api/reset")).toHaveLength(1);
     expect(calls.find((c) => c.url === "/api/reset").headers["x-workspace"]).toBe(workspaceId());
+  });
+
+  it("reports a failed server reset without claiming the workspace was cleared", async () => {
+    mockApi();
+    const normal = globalThis.fetch.getMockImplementation();
+    globalThis.fetch.mockImplementation((url, init) => String(url).split("?")[0] === "/api/reset"
+      ? Promise.resolve({ ok: false, status: 503, json: async () => ({ message: "Reset unavailable" }) })
+      : normal(url, init));
+    render(<App />);
+    await ready();
+    fireEvent.click(screen.getByTestId("menu-button"));
+    fireEvent.click(screen.getByTestId("sheet-reset"));
+    await waitFor(() => expect(screen.getByText(/Reset failed on the server; the page was cleared/)).toBeInTheDocument());
+    expect(screen.queryByText(/Reset: your workspace's runs are cleared/)).toBeNull();
+  });
+
+  it("discards a Scenarios run that resolves after Reset", async () => {
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const done = { ...base, status: "done", pending: null, outcome: "stale result", transcript: [T(1, "client→server", "request", { method: "initialize" })] };
+    mockApi({ runs: [done], gate });
+    render(<App />);
+    await ready();
+    fireEvent.click(runButton());
+    fireEvent.click(screen.getByTestId("reset"));
+    await waitFor(() => expect(screen.getByText(/Reset: your workspace's runs are cleared/)).toBeInTheDocument());
+    release();
+    await waitFor(() => expect(runButton()).toHaveTextContent("Run"));
+    expect(screen.queryByLabelText("Protocol transcript")).toBeNull();
+    expect(screen.queryByTestId("outcome")).toBeNull();
+  });
+
+  it("discards a Scenarios answer that resolves after Reset", async () => {
+    const parked = { ...base, status: "awaiting_user", pending: FORM_PENDING, transcript: [T(1, "client→server", "request", { method: "initialize" })] };
+    const done = { ...base, status: "done", pending: null, outcome: "stale answer", transcript: parked.transcript };
+    mockApi({ runs: [parked, done] });
+    render(<App />);
+    await ready();
+    fireEvent.click(runButton());
+    const dialog = await screen.findByRole("dialog", { name: "Client dialog" });
+    fireEvent.change(screen.getByLabelText(/Travelers/), { target: { value: "3" } });
+    fireEvent.change(screen.getByLabelText(/Date/), { target: { value: "2026-12-24" } });
+    let release;
+    const normal = globalThis.fetch.getMockImplementation();
+    globalThis.fetch.mockImplementation((url, init) => {
+      const request = normal(url, init);
+      if (String(url).includes("/respond")) return new Promise((resolve) => { release = () => request.then(resolve); });
+      return request;
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: /Submit/ }));
+    await waitFor(() => expect(release).toBeTypeOf("function"));
+    fireEvent.click(screen.getByTestId("reset"));
+    await waitFor(() => expect(screen.getByText(/Reset: your workspace's runs are cleared/)).toBeInTheDocument());
+    release();
+    await waitFor(() => expect(runButton()).toHaveTextContent("Run"));
+    expect(screen.queryByRole("dialog", { name: "Client dialog" })).toBeNull();
+    expect(screen.queryByLabelText("Protocol transcript")).toBeNull();
+    expect(screen.queryByTestId("outcome")).toBeNull();
+  });
+
+  it("does not start a Scenarios run until Reset has settled", async () => {
+    const done = { ...base, status: "done", pending: null, outcome: "fresh result", transcript: [T(1, "client→server", "request", { method: "initialize" })] };
+    const calls = mockApi({ runs: [done] });
+    let release;
+    const normal = globalThis.fetch.getMockImplementation();
+    globalThis.fetch.mockImplementation((url, init) => String(url).split("?")[0] === "/api/reset"
+      ? new Promise((resolve) => { release = () => normal(url, init).then(resolve); })
+      : normal(url, init));
+    render(<App />);
+    await ready();
+    fireEvent.click(screen.getByTestId("reset"));
+    expect(runButton()).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(runButton());
+    expect(calls.filter((c) => c.url === "/api/runs")).toHaveLength(0);
+    await act(async () => { release(); });
+    await screen.findByTestId("reset-scenarios-status");
+    expect(runButton()).not.toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(runButton());
+    await waitFor(() => expect(screen.getByTestId("outcome")).toHaveTextContent("fresh result"));
+    expect(calls.filter((c) => c.url === "/api/runs")).toHaveLength(1);
+  });
+
+  it("reconciles a delayed successful header mode reply after Reset without restoring a run", async () => {
+    const calls = mockApi();
+    const normal = globalThis.fetch.getMockImplementation();
+    let release;
+    globalThis.fetch.mockImplementation((url, init) => String(url).split("?")[0] === "/api/mode"
+      ? new Promise((resolve) => { release = () => normal(url, init).then(resolve); })
+      : normal(url, init));
+    render(<App />);
+    await ready();
+    fireEvent.click(screen.getByTestId("mode-real"));
+    await waitFor(() => expect(release).toBeTypeOf("function"));
+    fireEvent.click(screen.getByTestId("reset"));
+    await screen.findByTestId("reset-scenarios-status");
+    expect(screen.getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "true");
+    await act(async () => { release(); });
+    await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"));
+    // Reset preserves the server's mode; the successful acknowledged switch must not lie about it.
+    expect(screen.getByLabelText("Scenario")).toHaveValue("form-accept");
+    expect(calls.filter((c) => c.url === "/api/runs")).toHaveLength(0);
+  });
+
+  it("discards a pre-Reset mode's delayed scenario and diagram reload", async () => {
+    const calls = mockApi();
+    const original = globalThis.fetch.getMockImplementation();
+    const normal = async (url, init) => {
+      const clean = String(url).split("?")[0];
+      if (clean === "/api/scenarios") return { ok: true, status: 200, json: async () => ({ scenarios: [{ id: "stale-real", group: "Form mode", title: "Stale Real choice", blurb: "b", tool: "t", spec: [], expectedFindings: [] }] }) };
+      if (clean === "/api/diagram") return { ok: true, status: 200, json: async () => ({ ...DIAGRAM, title: "Stale Real diagram" }) };
+      return original(url, init);
+    };
+    let switching = false;
+    let resetDone = false;
+    let reloadReached;
+    const oldResponses = [];
+    const gates = { "/api/scenarios": Promise.withResolvers(), "/api/diagram": Promise.withResolvers() };
+    globalThis.fetch.mockImplementation(async (url, init) => {
+      const clean = String(url).split("?")[0];
+      if (clean === "/api/mode") switching = true;
+      if (clean === "/api/reset") resetDone = true;
+      const gate = switching && !resetDone ? gates[clean] : null;
+      if (!gate) return original(url, init);
+      if (clean === "/api/scenarios") reloadReached = true;
+      const release = gate.promise.then(() => normal(url, init));
+      oldResponses.push(release);
+      return release;
+    });
+    render(<App />);
+    await ready();
+    fireEvent.click(screen.getByTestId("mode-real"));
+    await waitFor(() => expect(reloadReached).toBe(true));
+    fireEvent.click(screen.getByTestId("reset"));
+    await screen.findByTestId("reset-scenarios-status");
+    // A newer user choice owns the generation. Neither old response may undo that choice.
+    fireEvent.click(screen.getByTestId("mode-mock"));
+    await waitFor(() => expect(screen.getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "true"));
+    await waitFor(() => expect(screen.getByTestId("node-client")).toBeInTheDocument());
+    expect(oldResponses).toHaveLength(2);
+    await act(async () => {
+      gates["/api/scenarios"].resolve();
+      gates["/api/diagram"].resolve();
+      await Promise.all(oldResponses);
+    });
+    expect(screen.getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByLabelText("Scenario")).toHaveValue("form-accept");
+    expect(screen.queryByRole("option", { name: "Stale Real choice" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Stale Real diagram" })).toBeNull();
+    expect(screen.queryByText(/could not be reloaded after the mode switch/)).toBeNull();
+    expect(calls.filter((c) => c.url === "/api/runs")).toHaveLength(0);
+  });
+
+  it("shows the Scenarios Reset failure visibly and replaces it after a successful retry", async () => {
+    mockApi();
+    const normal = globalThis.fetch.getMockImplementation();
+    let fail = true;
+    globalThis.fetch.mockImplementation((url, init) => String(url).split("?")[0] === "/api/reset"
+      ? fail ? Promise.resolve({ ok: false, status: 503, json: async () => ({ message: "Reset unavailable" }) }) : normal(url, init)
+      : normal(url, init));
+    render(<App />);
+    await ready();
+    fireEvent.click(screen.getByTestId("reset"));
+    const failure = await screen.findByTestId("reset-scenarios-error");
+    expect(failure).toBeVisible();
+    expect(failure).toHaveTextContent("Reset failed on the server");
+    fail = false;
+    fireEvent.click(screen.getByTestId("reset"));
+    const success = await screen.findByTestId("reset-scenarios-status");
+    expect(success).toHaveTextContent("Reset: your workspace's runs are cleared");
+    expect(screen.queryByTestId("reset-scenarios-error")).toBeNull();
   });
 
   it("the diagram comes from the server's diagram-studio data; with no name the server picks by mode", async () => {

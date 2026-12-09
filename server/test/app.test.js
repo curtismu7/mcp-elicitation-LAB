@@ -97,6 +97,7 @@ describe('API', () => {
     const a = request.agent(make());
     const run = (await a.post('/api/runs').send({ scenarioId: 'form-accept' })).body;
     expect(run.status).toBe('awaiting_user');
+    expect(run.source).toBe('mock');
     const bad = (await a.post(`/api/runs/${run.id}/respond`).send({ action: 'accept', content: { travelers: 0 } })).body;
     expect(bad.pending.errors.travelers).toBeTruthy();
     const done = (await a.post(`/api/runs/${run.id}/respond`).send({ action: 'accept', content: { travelers: 2, date: '2026-11-30' } })).body;

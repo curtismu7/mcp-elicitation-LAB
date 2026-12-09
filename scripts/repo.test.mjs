@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
-const SKIP = new Set(['node_modules', 'dist', '.git', 'package-lock.json', 'agent-run', 'evidence', 'diagram-kit', 'top-menu', 'vendor', 'hop-detail', 'mode-modal', 'floating-dialog', 'help-dialog']); // byte-identical vendored sources and their canonical fixtures are covered by their sha256 pin checks, not this lab's identifier scanner
+const SKIP = new Set(['node_modules', 'dist', '.git', 'package-lock.json', 'agent-run', 'evidence', 'diagram-kit', 'top-menu', 'vendor', 'hop-detail', 'story', 'mode-modal', 'floating-dialog', 'help-dialog']); // byte-identical vendored sources and their canonical fixtures are covered by their sha256 pin checks, not this lab's identifier scanner
 // Every shipped text file, except the test files that hold the patterns they look for.
 function shipped(dir = root, out = []) {
   for (const name of fs.readdirSync(dir)) {
@@ -14,7 +14,7 @@ function shipped(dir = root, out = []) {
     const p = path.join(dir, name);
     if (fs.statSync(p).isDirectory()) shipped(p, out);
     // The shared brand test contains detector fixtures and is covered byte-for-byte by brand.test.mjs.
-    else if (/\.(m?js|jsx|json|md|ya?ml|css|html)$/.test(name) && !/(^|\/)(repo|compose|pack|reset|talk-track)\.test\.mjs$/.test(p) && !['server/src/brand/airlineBrand.test.mjs', 'web/src/brand/airlineBrand.test.mjs'].includes(path.relative(root, p).split(path.sep).join('/')) && !/standalone-ui\.css$/.test(p) && !/content-pack\.schema\.json$/.test(p)) out.push(p);
+    else if (/\.(m?js|jsx|json|md|ya?ml|css|html)$/.test(name) && !/(^|\/)(repo|compose|pack|reset|talk-track)\.test\.mjs$/.test(p) && !['server/src/brand/airlineBrand.test.mjs', 'web/src/brand/airlineBrand.test.mjs', 'web/src/hop-catalog.json', 'web/src/hopDetail.test.mjs'].includes(path.relative(root, p).split(path.sep).join('/')) && !/standalone-ui\.css$/.test(p) && !/content-pack\.schema\.json$/.test(p)) out.push(p);
   }
   return out;
 }

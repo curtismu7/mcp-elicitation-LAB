@@ -1,14 +1,14 @@
 // Chat-first conversion (docs/specs/2026-12-05-chat-first-conversion.md): criterion-21 tests,
 // written first. The chat opens as the landing view over the real SDK wire; the 19 teaching
 // scenarios stay on the Scenarios tab. The person answers the real elicitation inside the chat.
-import { describe, expect, it, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
+import { cleanup, render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import App from "../App.jsx";
 import AgentRunTab, { promptOf, caseFor, hopsOf, outcomeOf, replyOf } from "../AgentRunTab.jsx";
 import ActorCard from "../evidence/ActorCard.jsx";
 import SequenceView from "../evidence/SequenceView.jsx";
 import { AIRLINE } from "../brand/airlineBrand.js";
-import { postMode } from "../api.js";
+import { postMode, resetServer } from "../api.js";
 import { runToJson } from "../agent-run/runFile.js";
 
 vi.mock("../api.js", async (importOriginal) => {
@@ -34,7 +34,7 @@ const SCEN_MOCK = [
 
 // A parked real run: the run started, the real elicitation/create arrived, the person must answer.
 const PARKED = (id = "r1") => ({
-  id, scenarioId: "form-accept-real", status: "awaiting_user", user: "alice", source: "real",
+  id, scenarioId: "form-accept-real", status: "awaiting_user", user: "alice", source: "real", api_key: "redact-me", access_token: "redact-me",
   traceId: "a".repeat(32), startedAt: new Date().toISOString(), findings: [], flags: {},
   caps: { form: {}, url: {} },
   pending: { kind: "form", mode: "form", server: { name: "Example Concierge MCP (real SDK)", version: "0.1.0" }, message: "A few details to book PGA101.", buttons: ["accept", "decline", "cancel"], errors: null,
@@ -98,14 +98,21 @@ const type = async (text) => {
   fireEvent.submit(box.closest("form") ?? box);
 };
 
-beforeEach(() => { queue = {}; window.location.hash = "#agent"; try { sessionStorage.clear(); } catch { /* n/a */ } });
+afterEach(cleanup);
+beforeEach(() => {
+  cleanup(); queue = {}; resetServer.mockClear(); window.location.hash = "#agent";
+  try { sessionStorage.clear(); sessionStorage.setItem("agentRun.console:mcp-elicitation-lab", JSON.stringify("details")); } catch { /* n/a */ }
+});
 
 describe("chat-first: the agent is the landing view (criterion 21)", () => {
-  it("criterion 1: empty hash opens Agent run; Scenarios keeps the teaching page; #scenario-* lands on Scenarios", async () => {
+  it("criterion 1: empty hash opens Agent Console; Scenarios keeps the teaching page; #scenario-* lands on Scenarios", async () => {
     queue.scenarios = SCEN_MOCK;
     mockApi();
     window.location.hash = "";
+    sessionStorage.removeItem("agentRun.console:mcp-elicitation-lab");
     render(<App />);
+    expect(await screen.findByTestId("console-view")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show details" }));
     await waitFor(() => expect(screen.getByTestId("composer-input")).toBeInTheDocument());
     expect(screen.getByTestId("shell-bar")).toHaveClass("shell-bar--std");
     expect(screen.getByTestId("shell-brand")).toHaveTextContent("MCP Elicitation LAB");
@@ -119,7 +126,7 @@ describe("chat-first: the agent is the landing view (criterion 21)", () => {
     expect(screen.queryByTestId("composer-input")).toBeNull(); // the scenarios page has no chat composer
   });
 
-  it("criterion 2: greeting, composer, no Run button, all prompts only in the drop-down", async () => {
+  it("criterion 2: greeting, multiline composer, no Run button, and the picker fills an editable draft", async () => {
     mockApi();
     render(<App />);
     await ready();
@@ -127,14 +134,15 @@ describe("chat-first: the agent is the landing view (criterion 21)", () => {
     expect(screen.getAllByText(new RegExp(AIRLINE.name)).length).toBeGreaterThan(0);
     expect(document.body).not.toHaveTextContent("AirGuard");
     expect(screen.getByTestId("composer-send")).toBeInTheDocument();
+    expect(screen.getByTestId("composer-input").tagName).toBe("TEXTAREA");
     for (const view of ["sequence", "reel", "topology", "tokens", "flow"]) expect(screen.getByTestId(`evtab-${view}`)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^run\b/i })).toBeNull();
-    expect(screen.queryByTestId("wtt")).toBeNull();
-    expect(screen.queryByTestId("wtt-stops")).toBeNull();
+    expect(screen.getByTestId("prompt-suggestions")).toBeInTheDocument();
     const select = screen.getByRole("combobox", { name: "All prompts" });
+    expect(screen.getAllByRole("combobox", { name: "All prompts" })).toHaveLength(1);
     for (const words of ["Show my trip", "Store my API key", "Replay that credential an hour later", "Ask me for my password in a form", "Ask for URL mode with a form-only client"]) {
       expect(screen.getByRole("option", { name: words })).toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: words })).toBeNull();
+      // Preset-button behavior is exercised separately in the Console integration suite.
     }
     queue.runs = [DONE()];
     mockApi();
@@ -148,13 +156,12 @@ describe("chat-first: the agent is the landing view (criterion 21)", () => {
     expect(calls.filter((c) => c.url === "/api/runs")).toHaveLength(0);
     fireEvent.click(screen.getByTestId("composer-send"));
     await waitFor(() => expect(screen.getByTestId("turn")).toHaveTextContent("Show my trip"));
-    await waitFor(() => expect(screen.getByTestId("composer-input")).toHaveValue(""));
-    expect(screen.queryByTestId("wtt-label")).toBeNull();
-    expect(screen.queryByTestId("wtt-stops-label")).toBeNull();
-    expect(screen.queryByTestId("wtt-show-all")).toBeNull();
+    // The controlled draft retains the submitted text for review; Reset deliberately clears it.
+    await waitFor(() => expect(screen.getByTestId("composer-input")).toHaveValue("Show my trip please"));
+    expect(screen.getByTestId("prompt-suggestions")).toBeInTheDocument();
     for (const words of ["Show my trip", "Store my API key", "Replay that credential an hour later", "Ask me for my password in a form", "Ask for URL mode with a form-only client"]) {
       expect(screen.getByRole("option", { name: words })).toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: words })).toBeNull();
+      // Preset-button behavior is exercised separately in the Console integration suite.
     }
   });
 
@@ -162,7 +169,7 @@ describe("chat-first: the agent is the landing view (criterion 21)", () => {
     for (const id of ["form-accept-real", "url-create-real", "bad-leaky-url-real", "bad-password-real", "form-only-refusal-real"]) {
       expect(caseFor(promptOf({ id }))).toBe(id);
     }
-    expect(caseFor("Book a table at a restaurant")).toBeNull();
+    expect(caseFor("Store my flight booking and ask me for my password in a form")).toBeNull();
   });
 
   it("the form-only dropdown prompt sends its advertised scenario instead of the unknown-question reply", async () => {
@@ -280,6 +287,127 @@ describe("chat-first: the agent is the landing view (criterion 21)", () => {
     fireEvent.click(screen.getByTestId("reset"));
     await waitFor(() => expect(screen.queryByTestId("turn")).toBeNull());
     expect(screen.getByTestId("evidence-count")).toHaveTextContent("nothing run yet");
+  });
+  it.each([
+    ["standalone", () => render(<AgentRunTab shellBar={{ brand: { mark: "EL", name: "MCP Elicitation LAB" }, onReset: vi.fn() }} />)],
+    ["App-published", () => render(<App />)],
+  ])("does not start an Agent run until Reset has settled (%s)", async (_kind, mount) => {
+    let release;
+    resetServer.mockReturnValueOnce(new Promise((resolve) => { release = () => resolve({ reset: true }); }));
+    const calls = mockApi();
+    const originalFetch = globalThis.fetch.getMockImplementation();
+    globalThis.fetch.mockImplementation((url, init) => String(url).split("?")[0] === "/api/reset"
+      ? new Promise((resolve) => { release = () => originalFetch(url, init).then(resolve); })
+      : originalFetch(url, init));
+    mount();
+    await ready();
+    fireEvent.click(screen.getByTestId("reset"));
+    expect(screen.getByTestId("composer-send")).toHaveAttribute("aria-disabled", "true");
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "Show my trip" } });
+    fireEvent.click(screen.getByTestId("composer-send"));
+    expect(calls.filter((c) => c.url === "/api/runs")).toHaveLength(0);
+    expect(resetServer).toHaveBeenCalledTimes(1);
+    await act(async () => { release(); });
+    await type("Show my trip"); // Reset intentionally cleared the earlier draft.
+    await waitFor(() => expect(screen.getByTestId("composer-send")).not.toHaveAttribute("aria-disabled", "true"));
+    fireEvent.click(screen.getByTestId("composer-send"));
+    await waitFor(() => expect(calls.filter((c) => c.url === "/api/runs")).toHaveLength(1));
+  });
+
+  it("cancels an Agent prompt across Reset while reconciling its successful mode reply", async () => {
+    let acknowledge;
+    postMode.mockReturnValueOnce(new Promise((resolve) => { acknowledge = resolve; }));
+    const calls = mockApi();
+    render(<App />);
+    await ready();
+    await type("Show my trip");
+    await waitFor(() => expect(acknowledge).toBeTypeOf("function"));
+    expect(screen.getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByTestId("reset"));
+    await waitFor(() => expect(screen.queryByTestId("turn")).toBeNull());
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "Show my trip" } }); // Observe settlement; do not submit a replacement run.
+    await act(async () => { acknowledge({ source: "real", realAvailable: true }); });
+    await waitFor(() => expect(screen.getByTestId("composer-send")).not.toHaveAttribute("aria-disabled", "true"));
+    await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"));
+    // The server kept Real, but the prompt from the invalidated Agent generation cannot restart.
+    expect(screen.queryByTestId("turn")).toBeNull();
+    expect(calls.filter((c) => c.url === "/api/runs")).toHaveLength(0);
+  });
+
+  it("keeps a server Reset failure truthful after the old chat clears", async () => {
+    queue.runs = [PARKED("reset-error")];
+    resetServer.mockRejectedValueOnce(new Error("HTTP 503"));
+    const calls = mockApi();
+    render(<AgentRunTab shellBar={{ brand: { mark: "EL", name: "MCP Elicitation LAB" }, onReset: vi.fn() }} />);
+    await ready();
+    await type("Show my trip");
+    await waitFor(() => expect(document.querySelector('[data-testid="chat-elicit"]')).toBeInTheDocument());
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "Draft while the form waits" } });
+    fireEvent.click(screen.getByTestId("reset"));
+    await waitFor(() => expect(screen.getByTestId("reset-error")).toHaveTextContent("Local clear only. Reset failed: HTTP 503"));
+    // The outside-fragment notice was visually one character wide in the real Docker Console.
+    // It belongs in the mounted agent's supported docking slot on both Console and Details.
+    expect(screen.getByTestId("agent-panel-slot")).toContainElement(screen.getByTestId("reset-error"));
+    expect(screen.getByTestId("agent-column")).toContainElement(screen.getByTestId("reset-error"));
+    expect(screen.getByTestId("composer-input")).toHaveValue("");
+    expect(screen.queryByTestId("turn")).toBeNull();
+    expect(screen.getByTestId("evidence-count")).toHaveTextContent("nothing run yet");
+    await waitFor(() => expect(resetServer).toHaveBeenCalledTimes(1));
+    expect(calls.some((c) => c.url.endsWith("/respond"))).toBe(false);
+  });
+
+  it("clears an old Reset failure only when the retry succeeds", async () => {
+    const deferred = () => { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; };
+    const first = deferred();
+    resetServer.mockReturnValueOnce(first.promise);
+    render(<AgentRunTab shellBar={{ brand: { mark: "EL", name: "MCP Elicitation LAB" }, onReset: vi.fn() }} />);
+    await ready();
+    fireEvent.click(screen.getByTestId("reset"));
+    first.resolve(Promise.reject(new Error("HTTP 503")));
+    await waitFor(() => expect(screen.getByTestId("reset-error")).toHaveTextContent("Reset failed: HTTP 503"));
+    const second = deferred();
+    resetServer.mockReturnValueOnce(second.promise);
+    fireEvent.click(screen.getByTestId("reset"));
+    expect(screen.getByTestId("reset-error")).toHaveTextContent("Reset failed: HTTP 503");
+    second.resolve({ reset: true });
+    await waitFor(() => expect(screen.queryByTestId("reset-error")).toBeNull());
+    expect(resetServer).toHaveBeenCalledTimes(2);
+  });
+
+  it("reports an App-published server Reset failure without starting a second request", async () => {
+    resetServer.mockRejectedValueOnce(new Error("HTTP 503"));
+    const calls = mockApi();
+    render(<App />);
+    await ready();
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "Draft before the first turn" } });
+    fireEvent.click(screen.getByTestId("reset"));
+    await waitFor(() => expect(screen.getByTestId("reset-error")).toHaveTextContent("Local clear only. Reset failed: HTTP 503"));
+    expect(screen.getByTestId("composer-input")).toHaveValue("");
+    expect(screen.queryByTestId("turn")).toBeNull();
+    await waitFor(() => expect(resetServer).toHaveBeenCalledTimes(1));
+    expect(calls.some((c) => c.url.endsWith("/respond"))).toBe(false);
+  });
+
+  it.each(["desktop", "phone"])("Reset of a %s parked form clears the draft with one server clear and no decline", async (surface) => {
+    queue.runs = [PARKED(`parked-reset-${surface}`)];
+    const calls = mockApi();
+    render(<App />);
+    await ready();
+    fireEvent.click(screen.getByTestId("mode-modal-ok"));
+    await type("Show my trip");
+    await waitFor(() => expect(document.querySelector('[data-testid="chat-elicit"]')).toBeInTheDocument());
+    expect(screen.getByTestId("agent-status")).toHaveTextContent("Waiting for you");
+    expect(screen.getByTestId("now-line")).toHaveTextContent("Waiting for your answer");
+    expect(screen.getByTestId("agent-status")).not.toHaveTextContent("Done");
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "Draft while the form waits" } });
+    if (surface === "phone") {
+      fireEvent.click(screen.getByTestId("menu-button"));
+      fireEvent.click(screen.getByTestId("sheet-reset"));
+    } else fireEvent.click(screen.getByTestId("reset"));
+    await waitFor(() => expect(screen.queryByTestId("chat-elicit")).toBeNull());
+    expect(screen.getByTestId("composer-input")).toHaveValue("");
+    await waitFor(() => expect(resetServer).toHaveBeenCalledTimes(1));
+    expect(calls.some((c) => c.url.endsWith("/respond"))).toBe(false);
   });
 });
 
@@ -479,7 +607,8 @@ describe("faithful MCP evidence", () => {
     expect(screen.getByTestId("evidence-count")).not.toHaveTextContent("nothing run yet");
     fireEvent.click(screen.getByRole("button", { name: /^Decline$/ }));
     await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("Response transport unavailable"));
-    expect(screen.getByTestId("verdict-banner")).toHaveTextContent("ERROR");
+    // No post-answer run was recorded; the chat reports the transport error, not an evidence verdict.
+    expect(screen.queryByTestId("verdict-banner")).toBeNull();
     expect(screen.getByTestId("evidence-count")).toHaveTextContent("nothing run yet");
     expect(document.querySelectorAll(".sq-row")).toHaveLength(0);
     expect(screen.queryByTestId("chat-elicit")).toBeNull();
@@ -522,7 +651,7 @@ describe("faithful MCP evidence", () => {
     expect(screen.getByTestId("evidence-column")).toHaveTextContent("Booked 4");
     await type("Show my trip");
     await waitFor(() => expect(screen.getAllByTestId("turn-answer-text").at(-1)).toHaveTextContent("Transport unavailable"));
-    expect(screen.getByTestId("verdict-banner")).toHaveTextContent("ERROR");
+    expect(screen.queryByTestId("verdict-banner")).toBeNull();
     expect(screen.getByTestId("evidence-count")).toHaveTextContent("nothing run yet");
     expect(screen.getByTestId("evidence-column")).not.toHaveTextContent("Booked 4");
     expect(document.querySelectorAll(".sq-row")).toHaveLength(0);

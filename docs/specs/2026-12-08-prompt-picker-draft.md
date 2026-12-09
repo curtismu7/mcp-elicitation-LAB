@@ -4,11 +4,11 @@
 
 ## Goal
 
-In MCP Elicitation LAB's Agent chat, remove the duplicated prompt buttons and headings. A canned prompt selected from **All prompts** fills the message field like typed text, without starting a run until Send is pressed.
+In MCP Elicitation LAB's Agent chat, remove the duplicated prompt buttons and headings. A canned prompt selected from the visible **All prompts** composer select fills the message field like typed text, without starting a run until Send is pressed. On Console, the preset panel remains a separate immediate-run control.
 
 ## Acceptance criteria
 
-1. Initially and after runs, the chat shows one canned-prompt control: All prompts. No What to type, Try next, Try a case that stops, Show all or prompt buttons. A short **How elicitation works** section above the Agent chat (not in the header) explains form mode, URL mode, the three responses, and continuation of the same tool call.
+1. Initially and after runs, the chat shows one canned-prompt control: the visible All prompts composer select. The lab does not supply a second internal picker. Console keeps the published immediate-run preset buttons; Details has none of the legacy What to type, Try next, Try a case that stops, Show all or prompt buttons. A short **How elicitation works** section above the Agent chat (not in the header) explains form mode, URL mode, the three responses, and continuation of the same tool call.
 2. Selecting a prompt puts its text in the focused message field, resets the dropdown, and sends no API request or chat turn.
 3. Send submits the populated text through the existing real-SDK flow. The dropdown retains all five choices.
 4. Every choice maps to a real scenario; in particular, the fifth sends `form-only-refusal-real`, never the unknown-question reply. The form-only routing restoration is a narrow bug fix within this change.

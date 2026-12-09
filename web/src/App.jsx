@@ -70,7 +70,10 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [resetKey, setResetKey] = useState(0);
+  const resetRequest = useRef(null);
+  const [resetPending, setResetPending] = useState(false);
   const [resetMsg, setResetMsg] = useState("");
+  const [resetFailed, setResetFailed] = useState(false);
   const [liveMsg, setLiveMsg] = useState("");
   const [agentRunActive, setAgentRunActive] = useState(false);
   const [presenter, setPresenter] = useState(false);
@@ -81,6 +84,7 @@ export default function App() {
   const [mode, setMode] = useState("mock"); // the workspace's mode: mock | real (server is the source of truth)
   const [fontStep, setFontStep] = useState(() => { try { const f = localStorage.getItem("mce.font"); return ["S", "M", "L"].includes(f) ? f : "M"; } catch { return "M"; } });
   const timer = useRef(null);
+  const scenarioGeneration = useRef(0);
 
   useEffect(() => { if (theme === "auto") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = theme; }, [theme]);
   useEffect(() => { applyFontSize(fontStep); try { localStorage.setItem("mce.font", fontStep); } catch { /* not remembered */ } }, [fontStep]);
@@ -91,18 +95,24 @@ export default function App() {
   // the switch IS the announcement (the badge + the new scenario list show it), so the lab marks the
   // new mode seen in the same sessionStorage the modal reads — the same thing "Got it" does. The
   // modal still introduces each mode the first time the page opens into it cold.
-  const refreshModePage = useCallback(() => {
+  const refreshModePage = useCallback((requestedGeneration) => {
+    if (scenarioGeneration.current !== requestedGeneration) return Promise.resolve(false);
     setScenarioId(""); // an old-mode id is never a candidate while the new list is loading
     return Promise.allSettled([getScenarios(), getDiagram()]).then(([s, d]) => {
+      if (scenarioGeneration.current !== requestedGeneration) return false;
       if (s.status === "fulfilled") { setScenarios(s.value.scenarios); setScenarioId(s.value.scenarios[0]?.id ?? ""); }
       else { setScenarios([]); setError("The scenario list could not be reloaded after the mode switch. Run is unavailable until it succeeds."); }
       if (d.status === "fulfilled") setDiagram(d.value); else { setDiagram(null); setError("The diagram could not be reloaded after the mode switch."); }
+      return true;
     });
   }, []);
   const acceptMode = useCallback((source) => {
+    // Reset preserves the server's selected mode. A successful late reply must therefore
+    // reconcile this page to it, while the cancelled Agent prompt stays discarded.
+    const requestedGeneration = scenarioGeneration.current;
     setMode(source); setInfo((current) => ({ ...current, source, mode: source, realAvailable: true }));
     setLiveMsg(""); setRun(null); setShown(0); setError(""); clearTimeout(timer.current);
-    return refreshModePage();
+    return refreshModePage(requestedGeneration);
   }, [refreshModePage]);
   const chooseMode = useCallback((v) => {
     if (v === mode) return;
@@ -144,20 +154,51 @@ export default function App() {
     tick(from);
   };
   async function onRun() {
-    if (busy || !scenarioId) return;
+    if (busy || resetPending || !scenarioId) return;
+    const requestedGeneration = scenarioGeneration.current;
     setBusy(true); setError(""); clearTimeout(timer.current); setShown(0);
-    try { const r = await startRun({ scenarioId, caps: CAPS[capsKey], ...(play !== "interactive" ? { autopilot: play } : {}) }); setRun(r); animate(r.transcript.length); } catch (e) { setError(e.message); setRun(null); } finally { setBusy(false); }
+    try {
+      const r = await startRun({ scenarioId, caps: CAPS[capsKey], ...(play !== "interactive" ? { autopilot: play } : {}) });
+      if (scenarioGeneration.current !== requestedGeneration) return;
+      setRun(r); animate(r.transcript.length);
+    } catch (e) {
+      if (scenarioGeneration.current !== requestedGeneration) return;
+      setError(e.message); setRun(null);
+    } finally {
+      if (scenarioGeneration.current === requestedGeneration) setBusy(false);
+    }
   }
   async function onRespond(action, content) {
+    const requestedGeneration = scenarioGeneration.current;
     const before = run.transcript.length;
     setBusy(true); setError("");
-    try { const r = await respond(run.id, action, content); setRun(r); animate(r.transcript.length, Math.min(before, r.transcript.length)); } catch (e) { setError(e.message); } finally { setBusy(false); }
+    try {
+      const r = await respond(run.id, action, content);
+      if (scenarioGeneration.current !== requestedGeneration) return;
+      setRun(r); animate(r.transcript.length, Math.min(before, r.transcript.length));
+    } catch (e) {
+      if (scenarioGeneration.current !== requestedGeneration) return;
+      setError(e.message);
+    } finally {
+      if (scenarioGeneration.current === requestedGeneration) setBusy(false);
+    }
   }
-  // Reset: the server forgets this workspace's runs; the page forgets the run and puts the diagram boxes back in place.
+  // Reset: one path clears the agent, server and Scenarios page; the shared bridge repeats the local clear only.
   const onReset = useCallback(async () => {
-    clearTimeout(timer.current); setRun(null); setShown(0); setError(""); setResetKey((k) => k + 1);
-    const ok = await resetServer().then(() => true, () => false);
-    setResetMsg(ok ? "Reset: your workspace's runs are cleared and the diagram boxes are back in place." : "Reset failed on the server; the page was cleared.");
+    scenarioGeneration.current += 1;
+    clearTimeout(timer.current); setRun(null); setShown(0); setBusy(false); setError(""); setResetKey((k) => k + 1);
+    // Publish the request before TopMenu dispatches Start over, so the bridge and App share one call.
+    // Outcome handling stays separate so AgentRunTab receives the original error message.
+    const request = resetRequest.current || resetServer();
+    resetRequest.current = request;
+    setResetPending(true);
+    const ok = await request.then(() => true, () => false);
+    if (resetRequest.current === request) {
+      resetRequest.current = null;
+      setResetPending(false);
+      setResetFailed(!ok);
+      setResetMsg(ok ? "Reset: your workspace's runs are cleared and the diagram boxes are back in place." : "Reset failed on the server; the page was cleared.");
+    }
   }, []);
   const sc = scenarios.find((s) => s.id === scenarioId);
   const groups = [...new Set(scenarios.map((s) => s.group))];
@@ -168,30 +209,40 @@ export default function App() {
   const waiting = Boolean(key) && (shown >= transcript.length || key === openKey);
   const say = talk ? talk.filter((t) => t.for.includes(sc?.group)) : [];
 
+  const shellBar = {
+    brand: { mark: "EL", name: "MCP Elicitation LAB" },
+    nav: { items: [{ id: "agent", label: "Agent run" }, { id: "scenarios", label: "Scenarios" }], current: tab, onSelect: setTab },
+    mode: { value: mode, onChange: chooseMode, realAvailable: info ? info.realAvailable : null, realHint: info?.realReason || LIVE_FALLBACK },
+    theme: { value: theme, onChange: pickTheme },
+    fontSize: { value: fontStep, onChange: setFontStep },
+    present: { active: presenter, onToggle: () => setPresenter((v) => !v), label: "Presenter (P)" },
+    talkTrack: { active: talkOpen, onToggle: () => setTalkOpen((v) => !v) },
+    help: { onClick: () => setHelpOpen(true), title: "What this lab is, and what is simulated" },
+    version: LAB_VERSION,
+    onReset: () => { if (!resetPending) onReset(); },
+    extra: {
+      node: <>
+        <ShelfLink headers={() => ({ "x-workspace": workspaceId() })} />
+        <VerifyMark id="mcp-elicitation-lab" headers={() => ({ "x-workspace": workspaceId() })} />
+      </>,
+      sheet: <>
+        <ShelfLink headers={() => ({ "x-workspace": workspaceId() })} />
+        <VerifyMark id="mcp-elicitation-lab" headers={() => ({ "x-workspace": workspaceId() })} />
+      </>,
+    },
+  };
   return (
     <div className={`app${presenter ? " app--presenter" : ""}`} data-testid="app">
-      <ShellBar
-        brand={{ mark: "EL", name: "MCP Elicitation LAB" }}
-        nav={{ items: [{ id: "agent", label: "Agent run" }, { id: "scenarios", label: "Scenarios" }], current: tab }}
-        mode={{ value: mode, onChange: chooseMode, realAvailable: info ? info.realAvailable : null, realHint: info?.realReason || LIVE_FALLBACK }}
-        theme={{ value: theme, onChange: pickTheme }}
-        fontSize={{ value: fontStep, onChange: setFontStep }}
-        present={{ active: presenter, onToggle: () => setPresenter((v) => !v), label: "Presenter (P)" }}
-        talkTrack={{ active: talkOpen, onToggle: () => setTalkOpen((v) => !v) }}
-        help={{ onClick: () => setHelpOpen(true), title: "What this lab is, and what is simulated" }}
-        version={LAB_VERSION}
-        onReset={onReset}
-        extra={<>
-          <ShelfLink headers={() => ({ "x-workspace": workspaceId() })} />
-          <VerifyMark id="mcp-elicitation-lab" headers={() => ({ "x-workspace": workspaceId() })} />
-        </>}
-      />
-
+      {tab !== "scenarios" && <AgentRunTab resetKey={resetKey} modeChanged={acceptMode} runActive={setAgentRunActive} shellBar={shellBar} resetRequestRef={resetRequest} />}
+      {tab === "scenarios" && <>
+      <ShellBar {...shellBar} extra={shellBar.extra.node} />
       <main id="main">
-        <h1 className="sr-only">MCP Elicitation LAB: {tab === "agent" ? "Agent run" : "Scenarios"}</h1>
+        <h1 className="sr-only">MCP Elicitation LAB: Scenarios</h1>
         {liveMsg && <p className="field-error" role="status" data-testid="live-refusal">{liveMsg}</p>}
-        <p className="sr-only" role="status" aria-live="polite">{resetMsg}</p>
-        {tab === "scenarios" ? (
+        {resetMsg && (resetFailed
+          ? <p className="field-error" role="alert" data-testid="reset-scenarios-error">{resetMsg}</p>
+          : <p role="status" data-testid="reset-scenarios-status">{resetMsg}</p>)}
+        {(
           <>
             {!presenter && <p className="intro">An MCP server in the middle of a tool call needs more from the person. It asks the client, in <strong>form</strong> mode or <strong>URL</strong> mode, and the person can accept, decline or cancel. Pick a scenario, change what the client declares, and watch the messages, the dialog and the rules.</p>}
 
@@ -219,7 +270,7 @@ export default function App() {
                 <select value={speed} onChange={(e) => setSpeed(Number(e.target.value))}>{SPEEDS.map((s) => <option key={s} value={s}>{s}x</option>)}</select>
               </label>
               {/* ui-pattern: allow P9 Run is the page's one primary action (the gateway card's retry is card chrome) */}
-              <button className="primary" aria-disabled={busy || !scenarioId} onClick={onRun}>{busy ? "Running…" : "Run"}</button>
+              <button className="primary" aria-disabled={busy || resetPending || !scenarioId} onClick={onRun}>{busy ? "Running…" : "Run"}</button>
               <button aria-disabled={!run} onClick={() => { if (run) animate(transcript.length); }}>Simulate again</button>
             </section>
             {sc && <p className="muted">{sc.blurb} Spec: {sc.spec.join("; ")}.</p>}
@@ -242,16 +293,9 @@ export default function App() {
             {!presenter && <TalkTrack talk={talk} />}
             {!presenter && <SpecPanel spec={spec} />}
           </>
-        ) : (
-          <>
-            <section className="intro elicitation-intro" aria-labelledby="elicitation-intro-title">
-              <h2 id="elicitation-intro-title">How elicitation works</h2>
-              <p>An MCP server can pause a tool call to ask you for missing details in <strong>form</strong> mode, or permission to visit its own page in <strong>URL</strong> mode. You can accept, decline or cancel; your answer returns to the server so the same tool call can continue. Choose a prompt below, then answer the request in the Agent chat.</p>
-            </section>
-            <AgentRunTab resetKey={resetKey} modeChanged={acceptMode} runActive={setAgentRunActive} />
-          </>
         )}
       </main>
+      </>}
       <TalkTrackDialog isOpen={talkOpen} onClose={() => setTalkOpen(false)} talk={talk ?? []} />
       {/* A run on screen owns the page (2026-12-05): a mid-run Mock|Real switch must not pop the
           full-screen modal over the demo. The mode still switches; the modal explains itself the

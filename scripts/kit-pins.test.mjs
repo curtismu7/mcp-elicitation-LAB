@@ -5,22 +5,30 @@ import path from 'node:path';
 import test from 'node:test';
 
 const root = path.resolve(import.meta.dirname, '..');
-const KIT_COMMIT = 'e219dde8 (shared picker), 30cfbdfa (shared Sequence)';
+const KIT_COMMIT = '008fc8cadc89b176d019bdecf0924ee0d7c76e40';
 const CANONICAL_PINS = {
-  'agent-run': 'f3d403c4984cfaa076ef7a03d2ac479be53c286ff6ddd1e3053df63c700727f0',
-  evidence: 'bea7ce09d057b8b19e8e7e1912fa5cf467d1cc775c0b917a9d14f4e2817fc589',
-  'top-menu': 'b8b3d0172617bcac4a8b60f705cb5b00f7119bfe4258365ead9e29b297ffb19d',
-  'diagram-kit': '67112e0bdaebad2af30e99644338d66df250d48c24d3275c267c760d4dbd2057',
+  'agent-run': 'd4cf3c5177a661783ba1dc2cfc5b3b50d3ec66272020ff25199cc4e10e7acd76',
+  evidence: '6083dda84cf99a55e92e980d57e5d1585471ee32301458a6c06a8e712bb72070',
+  'top-menu': '2beaf14dc378d7af5a6ebaf7fb39ff47c35b10385ce8e1bda6c24dfbcba89e11',
+  'diagram-kit': '601897cf3e347e1222ec977161398685b21b5c9787f6b4690544afa38d48f5ef',
+  story: '28521e44b488a7c4c1691b694af958b2b99c07f028bd65937ef201dccbbc42bf',
+  'hop-detail': 'd0c97b557da6ff10903e31c9bf32f5eff8fc8d41729372c11c18edbd46e28415',
 };
 const read = (p) => fs.readFileSync(path.join(root, p));
 const digest = (p) => createHash('sha256').update(read(p)).digest('hex');
 
-test('agent-run and evidence copies, including the public logo, match every pinned byte', () => {
+test('every retained agent-run and evidence file, including the public logo, matches its canonical pinned byte', () => {
   for (const dir of ['agent-run', 'evidence']) {
     const pin = `web/src/${dir}/${dir}.sha256`;
     const entries = read(pin).toString().split('\n').filter((line) => line && !line.startsWith('#')).map((line) => line.trim().split(/\s+/).reverse());
-    for (const [file, expected] of entries) assert.equal(digest(`web/src/${dir}/${file}`), expected, `${dir}/${file}`);
+    let retained = 0;
+    for (const [file, expected] of entries) {
+      assert.equal(digest(`web/src/${dir}/${file}`), expected, `${dir}/${file}`);
+      retained += 1;
+    }
+    assert.ok(retained > 0);
     assert.equal(read('web/public/branding/ping-logo.png').equals(read('web/src/agent-run/branding/ping-logo.png')), true);
+    assert.equal(read('web/public/branding/ping-identity.svg').equals(read('web/src/top-menu/ping-identity.svg')), true, 'Console public Ping Identity logo matches its canonical SVG');
   }
 });
 
@@ -51,12 +59,34 @@ test('hop-detail carries the current redaction implementation and its tested pin
   assert.equal(read('server/test/evidence/lanes.js').equals(read('web/src/evidence/lanes.js')), true);
 });
 
-test('this Agent + Evidence follow-up does not import excluded Story or recordings modules or mutate ACTORS', () => {
-  const source = read('web/src/AgentRunTab.jsx').toString();
-  assert.ok(!source.includes('Object.assign(ACTORS'));
-  assert.ok(!fs.existsSync(path.join(root, 'web/src/story')));
+test('the complete agent-run and its required story kit match their canonical pins', () => {
   assert.ok(!fs.existsSync(path.join(root, 'web/src/recordings')));
-  for (const [dir, shared] of [['agent-run', 'agent-run'], ['evidence', 'evidence'], ['top-menu', 'top-menu'], ['diagram-kit', 'diagram-kit']]) {
+  assert.equal(fs.existsSync(path.join(root, 'web/src/test/noAutoStory.js')), false);
+  // Unpinned canonical companions are consumed by the vendored tests and UI;
+  // a pin-only copy that silently drops them is not a working standalone kit.
+  for (const [dir, files] of Object.entries({
+    'agent-run': ['README.md'],
+    evidence: ['README.md'],
+    'top-menu': ['README.md', 'page-scroll-cursor.svg', 'pageScroll.test.jsx'],
+    'diagram-kit': ['README.md', 'animation/README.md', 'controls/README.md'],
+    story: ['README.md'],
+    'hop-detail': ['README.md', 'hopDetail.mjs', 'hop-catalog.json', 'hopDetail.test.mjs'],
+  })) {
+    for (const file of files) assert.ok(fs.statSync(path.join(root, `web/src/${dir}/${file}`)).isFile(), `${dir}/${file} canonical companion`);
+  }
+  for (const [dir, shared] of [['agent-run', 'agent-run'], ['evidence', 'evidence'], ['top-menu', 'top-menu'], ['diagram-kit', 'diagram-kit'], ['story', 'story'], ['hop-detail', 'hop-detail']]) {
     assert.equal(digest(`web/src/${dir}/${dir}.sha256`), CANONICAL_PINS[dir], `${dir} pin matches canonical ${KIT_COMMIT} (${shared})`);
   }
+  for (const line of read('web/src/story/story.sha256').toString().split('\n')) {
+    if (!line || line.startsWith('#')) continue;
+    const [expected, file] = line.trim().split(/\s+/);
+    if (file.startsWith('web/src/story/') || file.startsWith('server/src/story/')) assert.equal(digest(file), expected, file);
+  }
+  for (const file of ['hopDetail.mjs', 'hop-catalog.json', 'README.md', 'hopDetail.test.mjs']) {
+    assert.equal(read(`web/src/hop-detail/${file}`).equals(read(`web/src/${file}`)), true, `hop-detail/${file} matches the canonical companion copy`);
+  }
+  const source = read('web/src/AgentRunTab.jsx').toString();
+  assert.ok(!source.includes('Object.assign(ACTORS'));
+  assert.match(source, /import ConsoleViews(?:, \{[^}]+\})? from/);
+  assert.equal(source.includes('classic='), false, 'this lab had no Classic view; none may be introduced');
 });
