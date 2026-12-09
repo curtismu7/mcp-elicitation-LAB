@@ -7,8 +7,6 @@ import SpecPanel from "./SpecPanel.jsx";
 import TalkTrack from "./TalkTrack.jsx";
 import Json from "./components/JsonPane.jsx";
 import { getDiagram, getInfo, getScenarios, getSpec, getTalkTrack, postMode, resetServer, respond, startRun } from "./api.js";
-import ShelfLink from "./components/ShelfLink.jsx";
-import VerifyMark from "./components/VerifyMark.jsx";
 import { applyFontSize } from "./top-menu/TopMenu.jsx";
 import ShellBar from "./top-menu/ShellBar.jsx";
 import TalkTrackDialog from "./talk-track/TalkTrackDialog.jsx";
@@ -16,7 +14,7 @@ import ModeModal from "./mode-modal/ModeModal.jsx";
 import AgentRunTab from "./AgentRunTab.jsx";
 import HelpDialog from "./help-dialog/HelpDialog.jsx";
 import { HELP_SECTIONS } from "./helpContent";
-import { workspaceId } from "./workspace.js";
+import { workspaceId, workspaceReset } from "./workspace.js";
 import fs from "node:fs";
 import PrivilegeCheck from "./privilege-check/PrivilegeCheck.jsx";
 
@@ -78,7 +76,7 @@ export default function App() {
   const [helpOpen, setHelpOpen] = useState(false);
   const [openKey, setOpenKey] = useState(null);
   const [theme, setTheme] = useState(initialTheme);
-  const [mode, setMode] = useState("mock"); // the workspace's mode: mock | real (server is the source of truth)
+  const [mode, setMode] = useState("mock"); // /api/info establishes the persisted workspace's mock | real mode
   const [fontStep, setFontStep] = useState(() => { try { const f = localStorage.getItem("mce.font"); return ["S", "M", "L"].includes(f) ? f : "M"; } catch { return "M"; } });
   const timer = useRef(null);
 
@@ -91,23 +89,62 @@ export default function App() {
   // the switch IS the announcement (the badge + the new scenario list show it), so the lab marks the
   // new mode seen in the same sessionStorage the modal reads — the same thing "Got it" does. The
   // modal still introduces each mode the first time the page opens into it cold.
-  const refreshModePage = useCallback(() => {
+  const modeOrder = useRef(0);
+  const acceptedModeOrder = useRef(0);
+  const pageOperation = useRef(0);
+  const nextPageOperation = useCallback(() => {
+    pageOperation.current += 1;
+    setBusy(false);
+  }, []);
+  const refreshModePage = useCallback((order) => {
+    const current = () => order === modeOrder.current;
+    if (!current()) return Promise.resolve(false);
     setScenarioId(""); // an old-mode id is never a candidate while the new list is loading
     return Promise.allSettled([getScenarios(), getDiagram()]).then(([s, d]) => {
+      // A late read from a losing mode must not independently replace data committed by the
+      // newer mode: its badge, scenario selection, diagram and Run target stay consistent.
+      if (!current()) return false;
       if (s.status === "fulfilled") { setScenarios(s.value.scenarios); setScenarioId(s.value.scenarios[0]?.id ?? ""); }
       else { setScenarios([]); setError("The scenario list could not be reloaded after the mode switch. Run is unavailable until it succeeds."); }
-      if (d.status === "fulfilled") setDiagram(d.value); else { setDiagram(null); setError("The diagram could not be reloaded after the mode switch."); }
+      if (d.status === "fulfilled") setDiagram(d.value);
+      else {
+        setDiagram(null);
+        setError((message) => [message, "The diagram could not be reloaded after the mode switch."].filter(Boolean).join(" "));
+      }
+      return true;
     });
   }, []);
-  const acceptMode = useCallback((source) => {
+  const infoOrder = useRef(0);
+  const acceptMode = useCallback((source, order = ++modeOrder.current) => {
+    infoOrder.current += 1;
+    acceptedModeOrder.current = order;
+    nextPageOperation();
     setMode(source); setInfo((current) => ({ ...current, source, mode: source, realAvailable: true }));
     setLiveMsg(""); setRun(null); setShown(0); setError(""); clearTimeout(timer.current);
-    return refreshModePage();
-  }, [refreshModePage]);
+    return refreshModePage(order);
+  }, [refreshModePage, nextPageOperation]);
+  const modeChanged = useCallback((source, afterReset = false) => {
+    // An accepted ordinary write carries its authoritative source. Only a delayed write which
+    // crossed Reset needs a subsequent read: its acknowledgement may postdate Reset's info read.
+    // Reset advances modeOrder but is not a newer mode choice. This receipt retains the Reset's
+    // slot while ordinary acceptMode allocates another for its authoritative page reload.
+    const order = modeOrder.current;
+    if (!afterReset) return acceptMode(source);
+    return getInfo().then((current) => {
+      if (order !== modeOrder.current || !["mock", "real"].includes(current?.source)) return false;
+      return acceptMode(current.source, order);
+    }, () => false);
+  }, [acceptMode]);
   const chooseMode = useCallback((v) => {
-    if (v === mode) return;
+    // Re-selecting the displayed mode is a newer ordering choice: the server may have changed
+    // behind an unanswered Agent prompt, and that older operation must not reconcile it.
+    const order = ++modeOrder.current;
+    infoOrder.current += 1;
     try { sessionStorage.setItem("mel-mode-seen-" + v, "1"); } catch { /* the modal may re-show */ }
-    postMode(v).then(() => acceptMode(v), (e) => setLiveMsg(e.message || LIVE_FALLBACK));
+    postMode(v).then((reply) => {
+      if (order === modeOrder.current) return acceptMode(reply.source, order);
+      return undefined;
+    }, (e) => { if (order === modeOrder.current) setLiveMsg(e.message || LIVE_FALLBACK); });
   }, [mode, acceptMode]);
 
   const pickTheme = (next) => {
@@ -116,10 +153,23 @@ export default function App() {
   };
 
   useEffect(() => {
-    getScenarios().then((s) => { setScenarios(s.scenarios); const wanted = hashScenario(); setScenarioId(s.scenarios.some((x) => x.id === wanted) ? wanted : s.scenarios[0]?.id ?? ""); }).catch((e) => setError(e.message));
+    // Cold-start reads predate every mode change accepted after mount. Neither their data nor
+    // their errors can replace page data committed by a newer mode refresh. A failed selection
+    // never accepted a newer mode, so the ordinary Mock page must still be allowed to load.
+    const initialMode = acceptedModeOrder.current;
+    const initialData = () => initialMode === acceptedModeOrder.current;
+    getScenarios().then((s) => { if (!initialData()) return; setScenarios(s.scenarios); const wanted = hashScenario(); setScenarioId(s.scenarios.some((x) => x.id === wanted) ? wanted : s.scenarios[0]?.id ?? ""); }).catch((e) => { if (initialData()) setError(e.message); });
     getSpec().then(setSpec).catch(() => {});
-    getInfo().then(setInfo).catch(() => {});
-    getDiagram().then(setDiagram).catch((e) => setError(e.message));
+    const initialInfoOrder = infoOrder.current;
+    getInfo().then((current) => {
+      if (initialInfoOrder !== infoOrder.current) return;
+      setInfo(current);
+      if (current.source === "real" && modeOrder.current === 0) return acceptMode("real", ++modeOrder.current);
+      // Mock retains the already-running ordinary cold-start reads. An earlier user choice owns
+      // its own page refresh; this cold-start reply may be older, so it updates only the badge.
+      setMode("mock");
+    }).catch(() => { if (initialInfoOrder === infoOrder.current) setMode("mock"); });
+    getDiagram().then((next) => { if (initialData()) setDiagram(next); }).catch((e) => { if (initialData()) setError(e.message); });
     getTalkTrack().then((t) => setTalk(t.talkTrack)).catch(() => {});
     return () => clearTimeout(timer.current);
   }, []);
@@ -145,20 +195,93 @@ export default function App() {
   };
   async function onRun() {
     if (busy || !scenarioId) return;
+    const operation = pageOperation.current;
+    const current = () => pageOperation.current === operation;
     setBusy(true); setError(""); clearTimeout(timer.current); setShown(0);
-    try { const r = await startRun({ scenarioId, caps: CAPS[capsKey], ...(play !== "interactive" ? { autopilot: play } : {}) }); setRun(r); animate(r.transcript.length); } catch (e) { setError(e.message); setRun(null); } finally { setBusy(false); }
+    try {
+      const r = await startRun({ scenarioId, caps: CAPS[capsKey], ...(play !== "interactive" ? { autopilot: play } : {}) });
+      if (!current()) return;
+      setRun(r); animate(r.transcript.length);
+    } catch (e) { if (current()) { setError(e.message); setRun(null); } }
+    finally { if (current()) setBusy(false); }
   }
   async function onRespond(action, content) {
     const before = run.transcript.length;
+    const operation = pageOperation.current;
+    const current = () => pageOperation.current === operation;
     setBusy(true); setError("");
-    try { const r = await respond(run.id, action, content); setRun(r); animate(r.transcript.length, Math.min(before, r.transcript.length)); } catch (e) { setError(e.message); } finally { setBusy(false); }
+    try {
+      const r = await respond(run.id, action, content);
+      if (!current()) return;
+      setRun(r); animate(r.transcript.length, Math.min(before, r.transcript.length));
+    } catch (e) { if (current()) setError(e.message); }
+    finally { if (current()) setBusy(false); }
   }
-  // Reset: the server forgets this workspace's runs; the page forgets the run and puts the diagram boxes back in place.
+  // The pinned TopMenu emits Start over from desktop Reset but not from the phone sheet,
+  // whose closeSheet wrapper calls onReset without the click event. Observe only that sheet
+  // button and supply its missing event. Desktop's original event is never forwarded again.
+  useEffect(() => {
+    if (tab !== "agent") return undefined;
+    const handledResetClick = new WeakSet();
+    const onResetClick = (event) => {
+      if (handledResetClick.has(event)) { event.preventDefault(); return; }
+      handledResetClick.add(event);
+      // This authority advances for the original click too, before its asynchronous cancellation
+      // completes, so a deliberately held old reconciliation can never replace the same Reset.
+      chooseMode(mode);
+    };
+    const invalidate = () => { modeOrder.current += 1; nextPageOperation(); workspaceReset({ pending: false }); };
+    window.addEventListener("lab:reset-click", onResetClick);
+    window.addEventListener("lab:top-menu-reset", invalidate);
+    const onSheetReset = (event) => {
+      if (!event.composedPath().some((node) => node?.dataset?.testid === "sheet-reset")) return;
+      if (!document.querySelector('[data-testid="agent-column"]')) return;
+      window.dispatchEvent(new CustomEvent("lab:top-menu-reset"));
+      // The sheet's App click handles the same click and its order; do not also accept stale
+      // failed-Reset reconciliation when a later prompt has already repaired that workspace.
+      window.dispatchEvent(new CustomEvent("lab:reset-click", { cancelable: true }));
+    };
+    // TopMenu intentionally no-ops a same-value press. The lab still lets that explicit choice
+    // fence older prompt work and asks the server again; its own handler stays byte-for-byte pinned.
+    const onModeConfirm = (event) => {
+      const button = event.composedPath().find((node) => ["mode-mock", "mode-real"].includes(node?.dataset?.testid));
+      if (button?.getAttribute("aria-pressed") === "true") chooseMode(mode);
+    };
+    window.addEventListener("click", onModeConfirm, true);
+    window.addEventListener("click", onSheetReset);
+    return () => { window.removeEventListener("lab:reset-click", onResetClick); window.removeEventListener("lab:top-menu-reset", invalidate); window.removeEventListener("click", onModeConfirm, true); window.removeEventListener("click", onSheetReset); };
+  }, [tab, mode, chooseMode, nextPageOperation]);
+
+  // The agent hears TopMenu's reset event and owns cancellation + one workspace reset.
+  // Scenarios has no such listener, so this fallback clears it and restores its diagram.
   const onReset = useCallback(async () => {
+    if (tab === "agent") return;
+    // This native event marker reconciles desktop Reset with its separately bubbling sheet Reset.
+    // It is not a timestamp guard: the one click that created the event owns exactly one Start over.
+    const resetClick = new Event("lab:reset-click", { cancelable: true });
+    window.dispatchEvent(resetClick);
+    if (resetClick.defaultPrevented) return;
+    modeOrder.current += 1;
+    nextPageOperation();
+    const settled = workspaceReset();
     clearTimeout(timer.current); setRun(null); setShown(0); setError(""); setResetKey((k) => k + 1);
-    const ok = await resetServer().then(() => true, () => false);
-    setResetMsg(ok ? "Reset: your workspace's runs are cleared and the diagram boxes are back in place." : "Reset failed on the server; the page was cleared.");
-  }, []);
+    try {
+      const ok = await resetServer().then(() => true, () => false);
+      setResetMsg(ok ? "Reset: your workspace's runs are cleared and the diagram boxes are back in place." : "Reset failed on the server; the page was cleared.");
+    } finally {
+      settled();
+      await getInfo().catch(() => null); // after the barrier, learn the generation a refused Reset left behind
+    }
+  }, [tab, nextPageOperation]);
+  const resetStatus = useCallback(async (message) => {
+    setResetMsg(message);
+    // A rejected stale Reset did not clear the workspace. Read its current version (and mode)
+    // before letting a new prompt reuse the cleared chat. Successful delayed mode writes reconcile
+    // at their own acknowledgement; this Reset read alone may precede those server writes.
+    const order = modeOrder.current;
+    const current = await getInfo().catch(() => null);
+    if (order === modeOrder.current && current?.source && current.source !== mode) await acceptMode(current.source);
+  }, [acceptMode, mode]);
   const sc = scenarios.find((s) => s.id === scenarioId);
   const groups = [...new Set(scenarios.map((s) => s.group))];
   // The dialog opens once the messages leading to it have been shown, then STAYS (with what the person typed) until it is answered,
@@ -181,16 +304,13 @@ export default function App() {
         help={{ onClick: () => setHelpOpen(true), title: "What this lab is, and what is simulated" }}
         version={LAB_VERSION}
         onReset={onReset}
-        extra={<>
-          <ShelfLink headers={() => ({ "x-workspace": workspaceId() })} />
-          <VerifyMark id="mcp-elicitation-lab" headers={() => ({ "x-workspace": workspaceId() })} />
-        </>}
+        shelf={{ headers: () => ({ "x-workspace": workspaceId() }) }}
       />
 
       <main id="main">
         <h1 className="sr-only">MCP Elicitation LAB: {tab === "agent" ? "Agent run" : "Scenarios"}</h1>
         {liveMsg && <p className="field-error" role="status" data-testid="live-refusal">{liveMsg}</p>}
-        <p className="sr-only" role="status" aria-live="polite">{resetMsg}</p>
+        <p className="sr-only" role="status" aria-live="polite" data-testid="reset-status">{resetMsg}</p>
         {tab === "scenarios" ? (
           <>
             {!presenter && <p className="intro">An MCP server in the middle of a tool call needs more from the person. It asks the client, in <strong>form</strong> mode or <strong>URL</strong> mode, and the person can accept, decline or cancel. Pick a scenario, change what the client declares, and watch the messages, the dialog and the rules.</p>}
@@ -248,7 +368,7 @@ export default function App() {
               <h2 id="elicitation-intro-title">How elicitation works</h2>
               <p>An MCP server can pause a tool call to ask you for missing details in <strong>form</strong> mode, or permission to visit its own page in <strong>URL</strong> mode. You can accept, decline or cancel; your answer returns to the server so the same tool call can continue. Choose a prompt below, then answer the request in the Agent chat.</p>
             </section>
-            <AgentRunTab resetKey={resetKey} modeChanged={acceptMode} runActive={setAgentRunActive} />
+            <AgentRunTab key={resetKey} modeChanged={modeChanged} modeOrder={modeOrder} runActive={setAgentRunActive} resetStatus={resetStatus} />
           </>
         )}
       </main>

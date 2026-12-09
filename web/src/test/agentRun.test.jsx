@@ -2,13 +2,14 @@
 // written first. The chat opens as the landing view over the real SDK wire; the 19 teaching
 // scenarios stay on the Scenarios tab. The person answers the real elicitation inside the chat.
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import App from "../App.jsx";
-import AgentRunTab, { promptOf, caseFor, hopsOf, outcomeOf, replyOf } from "../AgentRunTab.jsx";
+import AgentRunTab, { promptOf, caseFor, hopsOf, outcomeOf, replyOf, denyHeldRun } from "../AgentRunTab.jsx";
+import * as api from "../api.js";
 import ActorCard from "../evidence/ActorCard.jsx";
 import SequenceView from "../evidence/SequenceView.jsx";
 import { AIRLINE } from "../brand/airlineBrand.js";
-import { postMode } from "../api.js";
+import { postMode, resetServer } from "../api.js";
 import { runToJson } from "../agent-run/runFile.js";
 
 vi.mock("../api.js", async (importOriginal) => {
@@ -25,7 +26,7 @@ const REAL_SCEN = [
   { id: "form-accept-real", group: "Form mode", title: "Real wire: form, the person accepts", blurb: "b", tool: "t", autopilot: "accept", spec: [], expectedFindings: [] },
 ];
 const INFO = { mode: "mock", source: "mock", realAvailable: true, realReason: null, real: { kind: "in-process SDK wire", scenarios: [] }, modes: ["mock", "real"], live: { available: false, reason: "x" }, simulated: true, gatewayCheck: { available: false, reason: "owner-gated" } };
-const DIAGRAM = { schema: "diagram-studio/1", id: "elicitation-actors", title: "t", lede: "l", groups: {}, nodes: [], edges: [] };
+const DIAGRAM = { schema: "diagram-studio/1", id: "elicitation-actors", title: "t", lede: "l", mode: "mock", groups: {}, nodes: [], edges: [] };
 const SPEC = { protocol: "2025-11-25", pages: [], notRead: [], draftDifferences: [], findings: {} };
 const TALK = [];
 const SCEN_MOCK = [
@@ -67,7 +68,7 @@ function mockApi() {
   globalThis.fetch = vi.fn(async (url, init) => {
     const clean = String(url).split("?")[0];
     const body = init?.body ? JSON.parse(init.body) : null;
-    calls.push({ url: clean, body });
+    calls.push({ url: clean, body, headers: init?.headers ?? {} });
     if (clean === "/api/info") return ok({ ...INFO, source: body?.source ?? "mock", mode: body?.source ?? "mock" });
     if (clean === "/api/scenarios") return ok({ scenarios: queue.scenarios ?? SCEN_MOCK, mode: "mock" });
     if (clean === "/api/spec") return ok(SPEC);
@@ -85,12 +86,19 @@ function mockApi() {
       if (r instanceof Error) return { ok: false, status: 503, json: async () => ({ message: r.message }) };
       return r ? ok(r) : ok(DONE());
     }
-    if (clean === "/api/reset") return ok({ reset: true });
     return ok({});
+  });
+  // The App-level reset mock still responds like the server; route it through this recorded
+  // transport too, so the regression distinguishes cancellation from the single workspace reset.
+  resetServer.mockImplementation(async () => {
+    const response = await globalThis.fetch("/api/reset", { method: "POST", body: "{}" });
+    if (!response.ok) throw new Error("reset failed");
+    return response.json();
   });
   return calls;
 }
-const ok = (body) => ({ ok: true, status: 200, json: async () => body });
+const deferred = () => { let resolve; const promise = new Promise((done) => { resolve = done; }); return { promise, resolve }; };
+const ok = (body, generation = 0) => ({ ok: true, status: 200, headers: new Headers({ "x-workspace-generation": String(generation) }), clone() { return this; }, json: async () => body });
 const ready = () => waitFor(() => expect(screen.getByTestId("composer-input")).toBeInTheDocument());
 const type = async (text) => {
   const box = screen.getByTestId("composer-input");
@@ -98,7 +106,15 @@ const type = async (text) => {
   fireEvent.submit(box.closest("form") ?? box);
 };
 
-beforeEach(() => { queue = {}; window.location.hash = "#agent"; try { sessionStorage.clear(); } catch { /* n/a */ } });
+beforeEach(() => {
+  queue = {};
+  postMode.mockReset();
+  postMode.mockImplementation(async (source) => ({ source, realAvailable: true }));
+  resetServer.mockReset();
+  resetServer.mockImplementation(async () => ({ reset: true }));
+  window.location.hash = "#agent";
+  try { sessionStorage.clear(); } catch { /* n/a */ }
+});
 
 describe("chat-first: the agent is the landing view (criterion 21)", () => {
   it("criterion 1: empty hash opens Agent run; Scenarios keeps the teaching page; #scenario-* lands on Scenarios", async () => {
@@ -217,6 +233,294 @@ describe("chat-first: the agent is the landing view (criterion 21)", () => {
     expect(screen.queryByTestId("mode-modal")).toBeNull();
   });
 
+  it("criterion 25: a delayed initial Mock info cannot relock Real after a prompt switches modes", async () => {
+    let releaseInitial;
+    const initial = new Promise((resolve) => { releaseInitial = resolve; });
+    queue.runs = [DONE("real-after-initial-info")];
+    mockApi();
+    const transport = globalThis.fetch.getMockImplementation();
+    let firstInfo = true;
+    globalThis.fetch.mockImplementation(async (url, init) => {
+      const clean = String(url).split("?")[0];
+      if (clean === "/api/info") {
+        if (firstInfo) { firstInfo = false; return initial; }
+        return ok(INFO);
+      }
+      return transport(url, init);
+    });
+    render(<App />);
+    await ready();
+    await type("Show my trip");
+    await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("Booked 4 traveler(s) on PGA101"));
+    expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true");
+    await act(async () => { releaseInitial(ok({ ...INFO, realAvailable: false, realReason: "stale initial refusal" })); });
+    expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-disabled", "false");
+    expect(screen.getByTestId("mode-real")).not.toHaveAttribute("title");
+  });
+
+  it("criterion 25: an early Reset does not discard the initial info that drives the Scenarios UI", async () => {
+    let releaseInitial;
+    const initial = new Promise((resolve) => { releaseInitial = resolve; });
+    mockApi();
+    const transport = globalThis.fetch.getMockImplementation();
+    let firstInfo = true;
+    globalThis.fetch.mockImplementation(async (url, init) => {
+      const clean = String(url).split("?")[0];
+      if (clean === "/api/info") {
+        if (firstInfo) { firstInfo = false; return initial; }
+        return ok(INFO);
+      }
+      if (clean === "/api/gateway-check") return ok({ ok: true });
+      return transport(url, init);
+    });
+    render(<App />);
+    await ready();
+    await waitFor(() => expect(firstInfo).toBe(false)); // App's pending initial GET, not Reset's fresh synchronization
+    fireEvent.click(screen.getByTestId("nav-scenarios"));
+    await screen.findByLabelText("Scenario");
+    fireEvent.click(screen.getByTestId("reset"));
+    await waitFor(() => expect(resetServer).toHaveBeenCalled());
+    await act(async () => { releaseInitial(ok({ ...INFO, gatewayCheck: { available: true } })); });
+    expect(await screen.findByTestId("privilege-check")).toBeInTheDocument();
+  });
+
+  it("criterion 25: a successful pre-Reset Real acknowledgement resynchronizes the page without reviving its prompt", async () => {
+    let acknowledge;
+    const calls = mockApi();
+    let source = "mock";
+    postMode.mockImplementationOnce(() => new Promise((resolve) => {
+      // The mocked module boundary must model the server commit as well as its delayed receipt.
+      // No fetch /api/mode occurs here because the imported postMode function itself is mocked.
+      acknowledge = () => { source = "real"; resolve({ source, realAvailable: true }); };
+    }));
+    // The server committed Real before Reset cleared only runs. The delayed success must
+    // synchronize the post-Reset page, but the fenced prompt can never create work or evidence.
+    // Even Start over's own info response precedes the acknowledged server write.
+    let beforeResetRead = true;
+    const transport = globalThis.fetch.getMockImplementation();
+    globalThis.fetch.mockImplementation(async (url, init) => {
+      const clean = String(url).split("?")[0];
+      if (clean === "/api/info") return ok({ ...INFO, source: beforeResetRead ? "mock" : source, mode: beforeResetRead ? "mock" : source });
+      if (clean === "/api/mode") { source = JSON.parse(init.body).source; return ok({ source, realAvailable: true }); }
+      if (clean === "/api/scenarios") return ok({ scenarios: source === "real" ? REAL_SCEN : SCEN_MOCK, mode: source });
+      if (clean === "/api/diagram") return ok({ ...DIAGRAM, title: source === "real" ? "Real diagram" : "Mock diagram", mode: source });
+      return transport(url, init);
+    });
+    render(<App />);
+    await ready();
+    await type("Show my trip");
+    await waitFor(() => expect(postMode).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByTestId("reset"));
+    await waitFor(() => expect(resetServer).toHaveBeenCalled());
+    expect(screen.queryByTestId("turn")).toBeNull();
+    // This Reset's info read returns before the already-committed mode acknowledgement arrives.
+    beforeResetRead = false;
+    await act(async () => {
+      acknowledge();
+      await postMode.mock.results[0].value;
+    });
+    await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"));
+    expect(postMode).toHaveBeenCalledTimes(1); // no newer header choice participates in this race
+    const scenarioCalls = () => globalThis.fetch.mock.calls.map(([url, init]) => ({ url: String(url).split("?")[0], body: init?.body ?? null })).filter((call) => call.url === "/api/scenarios");
+    await waitFor(() => expect(scenarioCalls()).toHaveLength(2));
+    expect(scenarioCalls().at(-1)?.body).toBeNull();
+    await waitFor(() => expect(globalThis.fetch.mock.calls.filter(([url]) => String(url).split("?")[0] === "/api/diagram")).toHaveLength(2));
+    // The diagram is rendered on Scenarios, so open it before checking the refreshed page there.
+    fireEvent.click(screen.getByTestId("nav-scenarios"));
+    await screen.findByRole("region", { name: "Real diagram" });
+    await waitFor(() => expect(screen.getByLabelText("Scenario")).toHaveValue("form-accept-real"));
+    expect(calls.filter((call) => call.url === "/api/runs")).toHaveLength(0);
+    expect(screen.queryByTestId("turn")).toBeNull();
+    fireEvent.click(screen.getByTestId("nav-agent"));
+    await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("nothing run yet"));
+    await type("Show my trip");
+    await waitFor(() => expect(calls.filter((call) => call.url === "/api/runs")).toHaveLength(1));
+    // The next prompt succeeds against the server mode already reflected by the synchronized page.
+    expect(postMode).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("Booked 4 traveler(s) on PGA101"));
+  });
+
+  it("criterion 25: a refused pre-Reset Real switch does not reconcile Mock over the next prompt", async () => {
+    let acknowledge;
+    postMode.mockReturnValueOnce(new Promise((resolve) => { acknowledge = resolve; }));
+    const modeChanged = vi.fn(async () => {});
+    queue.runs = [PARKED("after-refused-switch")];
+    mockApi();
+    // Exercise AgentRunTab's actual callback contract without the App's overlapping initial loads.
+    render(<AgentRunTab modeChanged={modeChanged} />);
+    await ready();
+    await type("Show my trip");
+    await waitFor(() => expect(postMode).toHaveBeenCalledTimes(1));
+    window.dispatchEvent(new CustomEvent("lab:top-menu-reset"));
+    await waitFor(() => expect(resetServer).toHaveBeenCalled());
+    // Refusal returns the authoritative GET /api/info body; it is not a successful old Real switch.
+    await act(async () => {
+      acknowledge({ source: "mock", realAvailable: true });
+      await postMode.mock.results[0].value;
+    });
+    expect(modeChanged).not.toHaveBeenCalled();
+    await type("Show my trip");
+    await waitFor(() => expect(screen.getByTestId("chat-elicit")).toBeInTheDocument());
+    expect(modeChanged).toHaveBeenCalledExactlyOnceWith("real");
+    expect(postMode).toHaveBeenCalledTimes(2);
+  });
+
+  it("criterion 25: a newer Mock switch wins over a successful old Real acknowledgement", async () => {
+    let lateReal;
+    const newMock = deferred();
+    postMode.mockImplementationOnce(() => new Promise((resolve) => { lateReal = resolve; }))
+      .mockImplementationOnce(() => newMock.promise);
+    queue.runs = [PARKED("must-not-run-after-mock")];
+    const calls = mockApi();
+    render(<App />);
+    await ready();
+    await type("Show my trip");
+    await waitFor(() => expect(postMode).toHaveBeenCalledTimes(1));
+    // The header confirms Mock with the server even though that is its displayed mode. The
+    // older prompt's successful Real acknowledgement must not overwrite this newer choice.
+    fireEvent.click(screen.getByTestId("mode-mock"));
+    await waitFor(() => expect(postMode).toHaveBeenCalledTimes(2));
+    await act(async () => { newMock.resolve({ source: "mock", realAvailable: true }); });
+    await waitFor(() => expect(screen.getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "true"));
+    await act(async () => { lateReal({ source: "real", realAvailable: true }); });
+    await waitFor(() => expect(screen.queryByTestId("turn-working")).toBeNull());
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "Show my trip" } });
+    await waitFor(() => expect(screen.getByTestId("composer-send")).not.toHaveAttribute("aria-disabled", "true"));
+    expect(postMode).toHaveBeenNthCalledWith(2, "mock");
+    expect(screen.getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByTestId("chat-elicit")).toBeNull();
+    expect(calls.filter((call) => call.url === "/api/runs")).toHaveLength(0);
+  });
+
+  it("criterion 25: an old Real acknowledgement cannot beat a newer Mock choice still pending", async () => {
+    const oldReal = deferred();
+    const newMock = deferred();
+    postMode.mockImplementationOnce(() => oldReal.promise).mockImplementationOnce(() => newMock.promise);
+    const calls = mockApi();
+    render(<App />);
+    await ready();
+    await type("Show my trip");
+    await waitFor(() => expect(postMode).toHaveBeenCalledOnce());
+    fireEvent.click(screen.getByTestId("mode-mock"));
+    await waitFor(() => expect(postMode).toHaveBeenCalledTimes(2));
+    // This is the reverse ordering: the old Real reply arrives BEFORE the newer Mock reply.
+    await act(async () => { oldReal.resolve({ source: "real", realAvailable: true }); });
+    expect(screen.getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "true");
+    await act(async () => { newMock.resolve({ source: "mock", realAvailable: true }); });
+    expect(screen.getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "true");
+    // The rejected prompt has settled: no run exists now or after another scheduling turn.
+    await act(async () => { await Promise.resolve(); await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(screen.queryByTestId("chat-elicit")).toBeNull();
+    expect(screen.queryByTestId("turn-working")).toBeNull();
+    expect(screen.getByTestId("composer-send")).toHaveTextContent("Send");
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "Show my trip" } });
+    expect(screen.getByTestId("composer-send")).not.toHaveAttribute("aria-disabled", "true");
+    expect(calls.filter((call) => call.url === "/api/runs")).toHaveLength(0);
+  });
+
+  it("criterion 25: failed Reset reconciliation cannot overwrite a newer Mock reconfirmation", async () => {
+    const staleInfo = deferred();
+    let infoCalls = 0;
+    const calls = mockApi();
+    const transport = globalThis.fetch.getMockImplementation();
+    globalThis.fetch.mockImplementation((url, init) => {
+      if (String(url).split("?")[0] === "/api/info" && ++infoCalls === 3) return staleInfo.promise;
+      return transport(url, init);
+    });
+    resetServer.mockRejectedValueOnce(new Error("stale generation"));
+    queue.runs = [PARKED("before-failed-reset")];
+    render(<App />);
+    await ready();
+    await type("Show my trip");
+    await waitFor(() => expect(screen.getByTestId("chat-elicit")).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("reset"));
+    await waitFor(() => expect(infoCalls).toBe(3));
+    // TopMenu's same-value press is an explicit newer choice with its own page refresh.
+    fireEvent.click(screen.getByTestId("mode-mock"));
+    await waitFor(() => expect(postMode).toHaveBeenCalledTimes(2));
+    expect(postMode).toHaveBeenNthCalledWith(1, "real");
+    expect(postMode).toHaveBeenNthCalledWith(2, "mock");
+    window.location.hash = "#scenarios";
+    await waitFor(() => expect(screen.getByLabelText("Scenario")).toHaveValue("form-accept"));
+    await act(async () => { staleInfo.resolve(ok({ ...INFO, source: "real", mode: "real", simulated: false })); });
+    expect(screen.getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByLabelText("Scenario")).toHaveValue("form-accept");
+    expect(screen.getByLabelText("Scenario").querySelector('option[value="form-accept-real"]')).toBeNull();
+    expect(calls.filter((call) => call.url === "/api/runs")).toHaveLength(1); // only the before-Reset setup run
+  });
+
+  it("criterion 25: a newer Mock switch during page reload wins over the prompt's own Real reconcile", async () => {
+    let finishLoad;
+    const source = vi.spyOn(await import("../api.js"), "getScenarios")
+      .mockImplementation(() => new Promise((resolve) => { finishLoad = () => resolve({ scenarios: REAL_SCEN, mode: "real" }); }));
+    const calls = mockApi();
+    render(<App />);
+    await ready();
+    await type("Show my trip");
+    await waitFor(() => expect(source).toHaveBeenCalledTimes(1));
+    // The server has switched and the app is reloading its Real page, but the prompt has not yet
+    // resumed. The visitor's newer Mock choice must invalidate that operation and its reply.
+    fireEvent.click(screen.getByTestId("mode-mock"));
+    await waitFor(() => expect(postMode).toHaveBeenCalledTimes(2));
+    finishLoad();
+    await act(async () => { await Promise.resolve(); });
+    source.mockRestore(); // this deferred loader belongs only to this acknowledgement race
+    expect(screen.getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "true");
+    expect(calls.filter((call) => call.url === "/api/runs")).toHaveLength(0);
+  });
+
+  it("criterion 25: an older mode's delayed scenarios and diagram cannot replace the newer Mock page", async () => {
+    // Hold both older Real reads through the real App/Agent callback path. The newer Mock
+    // refresh completes first; late replies must not replace its list, selection or diagram.
+    const source = vi.spyOn(api, "getScenarios");
+    const drawing = vi.spyOn(api, "getDiagram");
+    const calls = mockApi();
+    queue.runs = [PARKED("must-not-use-old-real-page")];
+    render(<App />);
+    await ready();
+    await vi.waitFor(() => expect(source).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(drawing).toHaveBeenCalledOnce());
+    const oldScenarios = deferred();
+    const oldDiagram = deferred();
+    source.mockImplementationOnce(() => oldScenarios.promise);
+    drawing.mockImplementationOnce(() => oldDiagram.promise);
+    await act(async () => { await type("Show my trip"); });
+    await vi.waitFor(() => expect(source).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(drawing).toHaveBeenCalledTimes(2));
+    window.location.hash = "#scenarios";
+    await act(async () => { window.dispatchEvent(new HashChangeEvent("hashchange")); });
+    await waitFor(() => expect(screen.getByLabelText("Scenario")).toBeInTheDocument());
+    await act(async () => { fireEvent.click(screen.getByTestId("mode-mock")); });
+    await waitFor(() => expect(screen.getByLabelText("Scenario")).toHaveValue("form-accept"));
+    await act(async () => {
+      oldScenarios.resolve({ scenarios: REAL_SCEN, mode: "real" });
+      oldDiagram.resolve({ ...DIAGRAM, mode: "real", title: "stale Real diagram" });
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByLabelText("Scenario")).toHaveValue("form-accept");
+    expect(screen.getByLabelText("Scenario").querySelector('option[value="form-accept-real"]')).toBeNull();
+    expect(screen.queryByRole("region", { name: "stale Real diagram" })).toBeNull();
+    expect(screen.getByRole("region", { name: DIAGRAM.title })).toBeInTheDocument();
+    expect(calls.filter((call) => call.url === "/api/runs")).toHaveLength(0);
+    source.mockRestore();
+    drawing.mockRestore();
+  });
+
+  it("criterion 25: a stalled cancellation is bounded, and late completion cannot change its refusal", async () => {
+    vi.useFakeTimers();
+    let finishCancel;
+    const respond = vi.fn(() => new Promise((resolve) => { finishCancel = () => resolve(DONE("stalled-cancel")); }));
+    const result = denyHeldRun(PARKED("stalled-cancel"), false, respond);
+    await vi.advanceTimersByTimeAsync(5000);
+    await expect(result).resolves.toBe(false);
+    expect(respond).toHaveBeenCalledExactlyOnceWith("stalled-cancel", "cancel");
+    finishCancel();
+    await expect(result).resolves.toBe(false);
+    vi.useRealTimers();
+  });
+
   it("a Real schema re-prompt keeps the turn working, then its completion shows the answer", async () => {
     const retry = { ...PARKED("same-id"), pending: { ...PARKED("same-id").pending, errors: { date: "Required" } } };
     queue.runs = [PARKED("same-id")];
@@ -263,23 +567,263 @@ describe("chat-first: the agent is the landing view (criterion 21)", () => {
     expect(calls.some((c) => c.url === "/api/runs")).toBe(false);
   });
 
-  it("criterion 7: Reset empties the chat", async () => {
+  it("criterion 25: a prompt and its successor started while Reset is pending use the committed generation", async () => {
+    let finishReset;
+    queue.runs = [PARKED("before-reset"), DONE("first-after-reset"), DONE("second-after-reset")];
+    const calls = mockApi();
+    const transport = globalThis.fetch.getMockImplementation();
+    let source = "mock";
+    resetServer.mockImplementation(async () => {
+      const response = await globalThis.fetch("/api/reset", { method: "POST", body: "{}", headers: { "If-Workspace-Generation": "0" } });
+      if (!response.ok) throw new Error("reset failed");
+      return response.json();
+    });
+    globalThis.fetch.mockImplementation(async (url, init) => {
+      const clean = String(url).split("?")[0];
+      const body = init?.body ? JSON.parse(init.body) : null;
+      calls.push({ url: clean, body, headers: init?.headers ?? {} });
+      if (clean === "/api/reset") return new Promise((resolve) => { finishReset = () => { source = "real"; resolve(ok({ reset: true, generation: 1 }, 1)); }; });
+      if (clean === "/api/mode") { source = "real"; return ok({ source, realAvailable: true, generation: 1 }, 1); }
+      if (clean === "/api/info") return ok({ ...INFO, source, mode: source, generation: source === "real" ? 1 : 0 }, source === "real" ? 1 : 0);
+      if (clean === "/api/scenarios" && source === "real") return ok({ scenarios: REAL_SCEN, mode: source, generation: 1 }, 1);
+      const response = await transport(url, init);
+      calls.pop(); // this wrapper is the only recorder; avoid counting the delegate twice
+      return response;
+    });
+    render(<App />);
+    await ready();
+    await type("Show my trip");
+    await waitFor(() => expect(screen.getByTestId("chat-elicit")).toBeInTheDocument());
+    const modal = screen.queryByTestId("mode-modal-ok");
+    if (modal) fireEvent.click(modal);
+    fireEvent.click(screen.getByTestId("reset"));
+    await waitFor(() => expect(resetServer).toHaveBeenCalledTimes(1));
+    await type("Show my trip");
+    await vi.waitFor(() => expect(finishReset).toBeTypeOf("function"));
+    expect(calls.filter((call) => call.url === "/api/runs")).toHaveLength(1);
+    finishReset();
+    await waitFor(() => expect(calls.filter((call) => call.url === "/api/runs")).toHaveLength(2));
+    await type("Show my trip");
+    await waitFor(() => expect(calls.filter((call) => call.url === "/api/runs")).toHaveLength(3));
+    expect(calls.filter((call) => call.url === "/api/reset")).toHaveLength(1);
+    expect(calls.filter((call) => call.url === "/api/runs").slice(1).every((call) => call.headers["X-Workspace-Generation"] === "1")).toBe(true);
+    expect(calls.find((call) => call.url.endsWith("/respond"))?.body.action).toBe("cancel");
+    await waitFor(() => expect(screen.getAllByTestId("turn-answer-text").length).toBeGreaterThan(0));
+  });
+
+  it("criterion 25: desktop Reset after a completed run resets the workspace exactly once", async () => {
+    queue.runs = [DONE("completed-reset")];
+    const calls = mockApi();
+    render(<App />);
+    await ready();
+    fireEvent.click(screen.getByTestId("mode-modal-ok"));
+    await type("Show my trip");
+    await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("Booked 4 traveler(s) on PGA101"));
+    fireEvent.click(screen.getByTestId("reset"));
+    await waitFor(() => expect(screen.queryByTestId("turn")).toBeNull());
+    await waitFor(() => expect(screen.getByTestId("composer-input")).toHaveFocus());
+    expect(calls.filter((c) => c.url === "/api/reset")).toHaveLength(1);
+    expect(resetServer).toHaveBeenCalledTimes(1);
+    expect(calls.some((c) => c.url.endsWith("/respond"))).toBe(false);
+  });
+
+  it("criterion 25: Start over cancels a held Real elicitation, resets the workspace once, and clears chat and evidence", async () => {
     queue.runs = [PARKED("reset-id")];
-    queue.respond = [DONE("reset-id")];
+    queue.respond = [{ ...DONE("reset-id"), outcome: "Dismissed without a choice: nothing booked." }];
     mockApi();
     render(<App />);
     await ready();
     fireEvent.click(screen.getByTestId("mode-modal-ok"));
     await type("Show my trip");
     await waitFor(() => expect(document.querySelector('[data-testid="chat-elicit"]')).toBeInTheDocument());
-    const num = screen.getByRole("spinbutton");
-    fireEvent.change(num, { target: { value: "4" } });
-    fireEvent.click(screen.getByRole("button", { name: /submit/i }));
-    await waitFor(() => expect(screen.getAllByTestId("turn-answer-text").length).toBeGreaterThan(0));
-    // the header Reset: the lab clears the workspace and bumps the key the chat watches
+    if (!screen.getByTestId("steps-switch").checked) fireEvent.click(screen.getByTestId("steps-switch"));
+    const preference = localStorage.getItem("agent-run.steps:/mcp-elicitation-lab/");
+    expect(screen.getByTestId("steps-switch")).toBeChecked();
+    fireEvent.keyDown(screen.getByTestId("composer-input"), { key: "ArrowUp" });
+    expect(screen.getByTestId("composer-input")).toHaveValue("Show my trip");
     fireEvent.click(screen.getByTestId("reset"));
     await waitFor(() => expect(screen.queryByTestId("turn")).toBeNull());
+    expect(screen.getByTestId("steps-switch")).toBeChecked();
+    expect(localStorage.getItem("agent-run.steps:/mcp-elicitation-lab/")).toBe(preference);
+    fireEvent.keyDown(screen.getByTestId("composer-input"), { key: "ArrowUp" });
+    expect(screen.getByTestId("composer-input")).toHaveValue("");
     expect(screen.getByTestId("evidence-count")).toHaveTextContent("nothing run yet");
+    await waitFor(() => expect(calls.filter((c) => c.url === "/api/reset")).toHaveLength(1));
+    await waitFor(() => expect(resetServer).toHaveBeenCalledTimes(1));
+    await Promise.all(resetServer.mock.results.map((result) => result.value));
+    const answer = calls.find((c) => c.url.endsWith("/respond"));
+    expect(answer).toMatchObject({ body: { action: "cancel" } });
+    expect(calls.findIndex((c) => c.url.endsWith("/respond"))).toBeLessThan(calls.findIndex((c) => c.url === "/api/reset"));
+    await waitFor(() => expect(screen.getByTestId("composer-input")).toHaveFocus());
+    await waitFor(() => expect(screen.getByTestId("reset-status")).toHaveTextContent("Started over"));
+  });
+
+  it("criterion 25: the phone-sheet Reset takes the same held-request Start over path", async () => {
+    queue.runs = [PARKED("phone-reset")];
+    queue.respond = [{ ...DONE("phone-reset"), outcome: "Dismissed without a choice: nothing booked." }];
+    const calls = mockApi();
+    render(<App />);
+    await ready();
+    fireEvent.click(screen.getByTestId("mode-modal-ok"));
+    await type("Show my trip");
+    await waitFor(() => expect(screen.getByTestId("chat-elicit")).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("menu-button"));
+    fireEvent.click(screen.getByTestId("sheet-reset"));
+    await waitFor(() => expect(screen.queryByTestId("chat-elicit")).toBeNull());
+    expect(calls.find((c) => c.url.endsWith("/respond"))).toMatchObject({ body: { action: "cancel" } });
+    await waitFor(() => expect(calls.filter((c) => c.url === "/api/reset")).toHaveLength(1));
+    expect(screen.getByTestId("evidence-count")).toHaveTextContent("nothing run yet");
+  });
+
+  it("criterion 25: each phone Reset click advances ordering once, with no duplicate workspace Reset", async () => {
+    queue.runs = [PARKED("phone-reset-once")];
+    const calls = mockApi();
+    const transport = globalThis.fetch.getMockImplementation();
+    globalThis.fetch.mockImplementation(async (url, init) => {
+      if (String(url).split("?")[0] === "/api/info") return ok({ ...INFO, source: "real", mode: "real" });
+      return transport(url, init);
+    });
+    render(<App />);
+    await ready();
+    fireEvent.click(screen.getByTestId("mode-modal-ok"));
+    await type("Show my trip");
+    await waitFor(() => expect(screen.getByTestId("chat-elicit")).toBeInTheDocument());
+    postMode.mockClear();
+    fireEvent.click(screen.getByTestId("menu-button"));
+    fireEvent.click(screen.getByTestId("sheet-reset"));
+    await waitFor(() => expect(calls.filter((c) => c.url === "/api/reset")).toHaveLength(1));
+    await waitFor(() => expect(screen.getByTestId("reset-status")).toHaveTextContent("Started over"));
+    expect(postMode).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true");
+    expect(calls.filter((c) => c.url.endsWith("/respond"))).toHaveLength(1);
+  });
+
+  it("criterion 25: Reset invalidates a pending run startup without disturbing the next prompt", async () => {
+    let finishStartup;
+    let startupReturned;
+    const returned = new Promise((resolve) => { startupReturned = resolve; });
+    const startupResponse = new Promise((resolve) => {
+      finishStartup = () => resolve(ok(PARKED("stale-before-reset")));
+    });
+    startupResponse.then(() => startupReturned());
+    const afterReset = PARKED("new-after-reset");
+    afterReset.pending.message = "Only the run started after Reset owns this form.";
+    let starts = 0;
+    const calls = [];
+    render(<App />);
+    await ready();
+    fireEvent.click(screen.getByTestId("mode-modal-ok"));
+    globalThis.fetch = vi.fn(async (url, init) => {
+      const clean = String(url).split("?")[0];
+      calls.push({ url: clean, body: init?.body ? JSON.parse(init.body) : null });
+      if (clean === "/api/info") return ok({ ...INFO, source: "real" });
+      if (clean === "/api/runs") {
+        starts += 1;
+        return starts === 1 ? startupResponse : ok(afterReset);
+      }
+      if (clean === "/api/reset") return ok({ reset: true });
+      return ok({});
+    });
+    resetServer.mockImplementation(async () => {
+      const response = await globalThis.fetch("/api/reset", { method: "POST", body: "{}", headers: { "If-Workspace-Generation": "0" } });
+      if (!response.ok) throw new Error("reset failed");
+      return response.json();
+    });
+    await type("Show my trip");
+    await waitFor(() => expect(starts).toBe(1));
+    // This replacement transport must keep Reset's retained Real mode, just like the server.
+    const startupTransport = globalThis.fetch.getMockImplementation();
+    resetServer.mockImplementation(async () => {
+      const response = await startupTransport("/api/reset", { method: "POST", body: "{}" });
+      if (!response.ok) throw new Error("reset failed");
+      return response.json();
+    });
+    fireEvent.click(screen.getByTestId("reset"));
+    await waitFor(() => expect(resetServer).toHaveBeenCalledTimes(1));
+    await type("Show my trip");
+    await waitFor(() => expect(starts).toBe(2));
+    await waitFor(() => expect(screen.getByTestId("chat-elicit")).toHaveTextContent("Only the run started after Reset owns this form."));
+    await act(async () => { finishStartup(); await returned; });
+    expect(screen.getAllByTestId("chat-elicit")).toHaveLength(1);
+    expect(screen.getByTestId("chat-elicit")).toHaveTextContent("Only the run started after Reset owns this form.");
+    expect(screen.queryByText("stale-before-reset")).toBeNull();
+    expect(screen.getAllByTestId("turn")).toHaveLength(1);
+    expect(screen.getByTestId("turn")).toHaveTextContent("Working on it");
+    expect(screen.getByTestId("composer-send")).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByTestId("evidence-count")).not.toHaveTextContent("nothing run yet");
+    fireEvent.click(screen.getByRole("button", { name: "Submit (accept)" }));
+    await waitFor(() => expect(calls.some((call) => call.url === "/api/runs/new-after-reset/respond" && call.body.action === "accept")).toBe(true));
+    expect(calls.some((call) => call.url === "/api/runs/stale-before-reset/respond")).toBe(false);
+  });
+
+  it("criterion 25: a fenced pre-restart prompt reports refusal instead of disappearing", async () => {
+    const calls = mockApi();
+    postMode.mockImplementation(async () => ({ source: "mock", mode: "mock", realAvailable: true }));
+    render(<App />);
+    await ready();
+    fireEvent.click(screen.getByTestId("mode-modal-ok"));
+    await type("Show my trip");
+    await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("refused the old generation's mode choice"));
+    // The original Got it is remembered; the error completes without a redundant modal or switch.
+    expect(screen.queryByTestId("mode-modal")).toBeNull();
+    expect(screen.getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("Nothing is claimed about the call");
+    expect(calls.filter(({ url }) => url === "/api/runs")).toHaveLength(0);
+    await waitFor(() => expect(screen.getByTestId("turn")).not.toHaveTextContent("Working on it"));
+    const input = screen.getByTestId("composer-input");
+    fireEvent.change(input, { target: { value: "Show my trip" } });
+    expect(screen.getByTestId("composer-send")).not.toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("criterion 25: Reset during an in-flight answer neither cancels it nor clears its workspace", async () => {
+    let finishAnswer;
+    queue.runs = [PARKED("answer-in-flight")];
+    const calls = mockApi();
+    render(<App />);
+    await ready();
+    fireEvent.click(screen.getByTestId("mode-modal-ok"));
+    await type("Show my trip");
+    await waitFor(() => expect(document.querySelector('[data-testid="chat-elicit"]')).toBeInTheDocument());
+    const transport = globalThis.fetch.getMockImplementation();
+    const answerResponse = new Promise((resolve) => { finishAnswer = () => resolve(ok(DONE("answer-in-flight"))); });
+    globalThis.fetch.mockImplementation(async (url, init) => {
+      if (String(url).endsWith("/respond")) {
+        calls.push({ url: String(url), body: JSON.parse(init.body) });
+        return answerResponse;
+      }
+      return transport(url, init);
+    });
+    fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "4" } });
+    fireEvent.click(screen.getByRole("button", { name: /submit/i }));
+    await waitFor(() => expect(globalThis.fetch.mock.calls.filter(([url]) => String(url).endsWith("/respond"))).toHaveLength(1));
+    fireEvent.click(screen.getByTestId("reset"));
+    await waitFor(() => expect(screen.getByTestId("start-over-note")).toHaveTextContent("An answer to the approval is still on its way"));
+    expect(calls.filter((c) => c.url.endsWith("/respond"))).toHaveLength(1);
+    expect(calls.find((c) => c.url.endsWith("/respond")).body.action).toBe("accept");
+    expect(calls.filter((c) => c.url === "/api/reset")).toHaveLength(0);
+    expect(screen.getByTestId("chat-elicit")).toBeInTheDocument();
+    finishAnswer();
+    await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("Booked 4 traveler(s) on PGA101"));
+    fireEvent.click(screen.getByTestId("reset"));
+    await waitFor(() => expect(screen.queryByTestId("turn")).toBeNull());
+    expect(calls.filter((c) => c.url.endsWith("/respond"))).toHaveLength(1);
+    expect(calls.filter((c) => c.url === "/api/reset")).toHaveLength(1);
+  });
+
+  it("criterion 25: a failed hold cancellation keeps the form and never clears the workspace", async () => {
+    queue.runs = [PARKED("reset-failure")];
+    queue.respond = [new Error("cancel failed")];
+    mockApi();
+    render(<App />);
+    await ready();
+    fireEvent.click(screen.getByTestId("mode-modal-ok"));
+    await type("Show my trip");
+    await waitFor(() => expect(screen.getByTestId("chat-elicit")).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("reset"));
+    await waitFor(() => expect(screen.getByTestId("start-over-note")).toHaveTextContent("The held call could not be denied"));
+    expect(screen.getByTestId("chat-elicit")).toBeInTheDocument();
+    expect(screen.getByTestId("turn")).toBeInTheDocument();
+    expect(calls.filter((c) => c.url === "/api/reset")).toHaveLength(0);
   });
 });
 
@@ -352,6 +896,37 @@ describe("Agent-driven Real stays truthful and usable", () => {
     const { container, unmount } = render(<ActorCard actorId="mcp" hops={hops} />);
     expect(screen.getByTestId("actor-card")).toHaveTextContent(/tool.*checks|checks.*tool/i);
     unmount();
+  });
+});
+
+describe("Real-mode rendering uses the recorded wire, never the Mock adapter", () => {
+  it("source-real hops stay real through all five evidence views and the step detail", async () => {
+    const run = DONE("real-five-views");
+    run.transcript.at(-1).json.result.content[0].text = "Booked 4 traveler(s) on PGA101 with access_token=eyJhbGciOiJub25lIn0.eyJzdWIiOiJhYmNkZWYifQ.signature";
+    queue.scenarios = REAL_SCEN;
+    queue.runs = [run];
+    mockApi();
+    render(<AgentRunTab mode="real" />);
+    await type("Show my trip");
+    await waitFor(() => expect(screen.getByTestId("verdict-banner")).toHaveTextContent("ALLOWED"));
+    const hops = hopsOf(run);
+    expect(hops.length).toBeGreaterThan(0);
+    expect(hops.every((hop) => hop.source === "real" && hop.mock === false)).toBe(true);
+    expect(JSON.stringify(hops)).not.toContain("eyJhbGciOiJub25lIn0.eyJzdWIiOiJhYmNkZWYifQ.signature");
+    const expected = ["sequence", "reel", "topology", "tokens", "flow"];
+    expect(screen.getByTestId("evidence-tabs")).toHaveTextContent("SequenceMovie reelTopologyTokensFlow");
+    for (const view of expected) {
+      fireEvent.click(screen.getByTestId(`evtab-${view}`));
+      expect(screen.getByTestId(`evtab-${view}`)).toHaveAttribute("aria-pressed", "true");
+    }
+    fireEvent.click(screen.getByTestId("evtab-sequence"));
+    const rows = [...document.querySelectorAll(".sq-row")];
+    expect(rows.length).toBe(hops.length);
+    fireEvent.click(rows.at(-1));
+    expect(screen.getByTestId("step-detail")).toHaveTextContent("Real");
+    expect(screen.getByTestId("toggle-run-record")).toHaveAttribute("aria-pressed", "false");
+    // Real-specific evidence leaves the run if the Real adapter/branch is removed.
+    expect(hopsOf({ ...run, source: "mock", transcript: [] }).every((hop) => hop.source === "real")).toBe(false);
   });
 });
 

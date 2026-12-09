@@ -352,7 +352,8 @@ export default function TopMenu({
           </button>
         )}
         {onReset && (
-          <button type="button" className="tbtn tbtn--squeeze hide-sm" data-testid="reset" data-cat="T5" onClick={onReset} aria-label="Reset the lab" title="Reset the lab"><Icon d={ICONS.reset} /><span className="tbtn__label">Reset</span></button>
+          <button type="button" className="tbtn tbtn--squeeze hide-sm" data-testid="reset" data-cat="T5" onClick={() => { onReset(); // Criterion 25: a Top Menu Reset also starts over in the agent chat when one is wired; the kit hears this event and runs its full Start over (held deny, generation bump, UI + server conversation clears).
+            try { window.dispatchEvent(new CustomEvent("lab:top-menu-reset")); } catch { /* a headless test DOM may not dispatch */ } }} aria-label="Reset the lab" title="Reset the lab"><Icon d={ICONS.reset} /><span className="tbtn__label">Reset</span></button>
         )}
         {extraNode && <span className="top-menu__extra tbtn--lp hide-sm" data-cat="T6">{extraNode}</span>}
         {hasHelpMenu && (

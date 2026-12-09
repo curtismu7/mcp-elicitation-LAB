@@ -1,0 +1,2 @@
+# Deliberately invalid alg=none JWT used only to test access-token redaction.
+web/src/test/agentRun.test.jsx:generic-api-key:905

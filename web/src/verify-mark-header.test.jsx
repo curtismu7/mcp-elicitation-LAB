@@ -9,8 +9,8 @@ vi.mock("@xyflow/react", async () => ({
   useReactFlow: () => ({ fitView: () => {} }), useNodesState: (i) => [i, () => {}, () => {}], useEdgesState: (i) => [i, () => {}, () => {}], ReactFlow: () => null,
 }));
 
-// The header shows this lab's own Verified / In progress mark, read from the same /api/shelf call the Shelf link makes (through the lab-proxy that
-// call reaches the shelf, whose payload lists every demo with its mark). The lab's own /api/shelf has only { shelfUrl }, so there is no mark then.
+// Criterion 28: Shelf comes from the header catalogue; verification belongs on the Shelf itself,
+// never as an extra customer-facing header control.
 beforeEach(() => { window.location.hash = ""; });
 afterEach(() => { cleanup(); });
 
@@ -29,20 +29,18 @@ function mockShelf(payload) {
   return calls;
 }
 
-describe("verification mark in the header", () => {
-  it("shows this lab's own mark beside the Shelf link, once, and no other lab's", async () => {
+describe("the standard Shelf catalogue control", () => {
+  it("renders Shelf once through the shared prop, with no verification badge in the customer-facing bar", async () => {
     const calls = mockShelf({ shelfUrl: "http://shelf.example", demos: [{ id: "other-lab", verification: mark("in-progress", "In progress") }, { id: "mcp-elicitation-lab", verification: mark("verified", "Verified", { note: "Every scenario run on the mock" }) }] });
     render(<App />);
     const bar = within(await screen.findByTestId("top-menu"));
-    expect(await bar.findByText("Verified")).toBeInTheDocument();
-    expect(bar.getByRole("link", { name: "Shelf" })).toBeInTheDocument();
+    expect(await bar.findByRole("link", { name: "Shelf" })).toHaveAttribute("href", "http://shelf.example");
+    expect(bar.queryByText("Verified")).toBeNull();
     expect(bar.queryByText("In progress")).toBeNull();
-    expect(document.querySelectorAll(".verify")).toHaveLength(1);
-    expect(bar.getByText("Verified").closest(".verify")).toHaveAttribute("title", expect.stringContaining("Every scenario run on the mock"));
-    // same per-request header as the Shelf link
+    expect(document.querySelectorAll(".verify")).toHaveLength(0);
     const shelfCalls = calls.filter((c) => c.url === "/api/shelf");
-    expect(shelfCalls.length).toBeGreaterThanOrEqual(2);
-    for (const c of shelfCalls) expect(c.headers["x-workspace"]).toBe(workspaceId());
+    expect(shelfCalls).toHaveLength(1);
+    expect(shelfCalls[0].headers["x-workspace"]).toBe(workspaceId());
   });
 
   it("shows nothing when the lab is opened on its own port ({ shelfUrl } only) or the shelf has no mark for it", async () => {

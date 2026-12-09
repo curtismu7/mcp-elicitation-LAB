@@ -4,8 +4,9 @@
 // at a real elicitation/create and the SAME ClientDialog the Scenarios tab uses is shown in the
 // chat to answer it. The reply is derived from the run's own outcome — nothing invented. The 19
 // teaching scenarios stay on the Scenarios tab, unchanged.
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import AgentColumn from "./agent-run/AgentColumn.jsx";
+import { BUSY } from "./agent-run/beatHost.js";
 import EvidenceColumn from "./agent-run/EvidenceColumn.jsx";
 import AgentRunLayout from "./agent-run/AgentRunLayout.jsx";
 import useRevealedHops from "./agent-run/useRevealedHops.js";
@@ -17,6 +18,7 @@ import { AIRLINE } from "./brand/airlineBrand.js";
 import { enrichHop, redact } from "./vendor/hopDetail.mjs";
 import { recordedDetail } from "./evidence/calls.js";
 import { startRun, respond as apiRespond, resetServer, postMode, getInfo } from "./api.js";
+import { workspaceReset } from "./workspace.js";
 
 const REAL_SERVER = { name: "Example Concierge MCP (real SDK)", version: "0.1.0" };
 // Use the kit's existing lanes. The shared hop-detail names adapter supplies the
@@ -128,19 +130,70 @@ export function hopsOf(run) {
   return hops;
 }
 
-export default function AgentRunTab({ resetKey = 0, modeChanged = async () => {}, runActive = () => {} }) {
+export async function denyHeldRun(run, busy, respond = apiRespond) {
+  // Reset must not supersede an accept/decline already on its way to the server.
+  if (busy) return BUSY;
+  if (run?.status !== "awaiting_user" || !run.pending) return false;
+  // The shared control's failed-deny retry clears and resets. A late completion belongs to the
+  // old generation: Server Reset has closed its wire and no second Reset can erase newer work.
+  let timer;
+  const timeout = new Promise((resolve) => { timer = setTimeout(resolve, 5000, false); });
+  const cancel = respond(run.id, "cancel").then(() => true, () => false);
+  try { return await Promise.race([cancel, timeout]); }
+  finally { clearTimeout(timer); }
+}
+
+export default function AgentRunTab({ modeChanged = async () => {}, modeOrder = { current: 0 }, runActive = () => {}, resetStatus = () => {} }) {
+  const [startOverKey, setStartOverKey] = useState(0);
   const [turns, setTurns] = useState([]);
   const [run, setRun] = useState(null);
   const [selected, setSelected] = useState(null);
   const [busy, setBusy] = useState(false);
+  const pending = useRef(new Set());
+  // Reset invalidates every asynchronous action started for the previous conversation. HTTP itself
+  // is not abortable through the lab API, but its stale completions must never resurrect a run or
+  // clear the busy state of a prompt started after Reset.
+  const operation = useRef(0);
+  const modeSeen = useRef(modeOrder.current);
+  useEffect(() => () => { operation.current += 1; }, []);
+  if (modeSeen.current !== modeOrder.current) { modeSeen.current = modeOrder.current; operation.current += 1; }
   const live = useRevealedHops({ hops: run ? hopsOf(run) : [], runKey: run?.id ?? "" });
   useEffect(() => { if (live.last) setSelected(live.last.n); }, [live.revealed, run?.id]);
 
-  // Reset: the header button bumps resetKey; the chat starts over.
-  useEffect(() => {
-    if (!resetKey) return;
+  // The shared Start over control denies the live hold through this callback before it clears
+  // anything. cancel never supplies content and can never turn a pending question into an approval.
+  const denyHeld = useCallback(() => denyHeldRun(run, busy), [busy, run]);
+  const finishTurn = useCallback((id, abandoned = false) => {
+    if (!pending.current.delete(id)) return false;
+    setBusy(pending.current.size > 0);
+    if (abandoned) setTurns((items) => items.filter((turn) => turn.id !== id));
+    return true;
+  }, []);
+
+  const resetOrder = useRef(0);
+  const startOver = useCallback(async (info) => {
+    // Only the shared Start over may reconcile an old successful mode write across its reset.
+    // Header choices deliberately invalidate old runs without granting that recovery authority.
+    resetOrder.current = info.generation;
+    modeSeen.current = ++modeOrder.current; // this Reset is already applied here; do not double-bump it below
+    operation.current += 1;
+    pending.current.clear();
+    const settled = workspaceReset(); // invalidate pending mode retries and any cached generation
+    setBusy(false);
     setTurns([]); setRun(null); setSelected(null);
-  }, [resetKey]);
+    setStartOverKey((n) => n + 1);
+    runActive(false);
+    window.dispatchEvent(new CustomEvent("story:view", { detail: { on: false } }));
+    // The layout remount resets the composer draft and history; the agent step/history choice
+    // remains the visitor's preference. Focus the new composer after its layout effect commits.
+    requestAnimationFrame(() => document.querySelector('[data-testid="composer-input"]')?.focus({ preventScroll: true }));
+    try {
+      const ok = await resetServer().then(() => true, () => false);
+      resetStatus(ok ? "Started over: the conversation and workspace are cleared." : "Start over cleared the page, but resetting the workspace failed on the server.");
+    } finally { settled(); } // a failed reset also releases fresh reads and their generation recovery
+  }, [runActive, resetStatus]);
+
+  // The ordering observer above invalidates in-flight work synchronously when the App changes mode order.
 
   const cast = useMemo(() => ({
     brand: AIRLINE.name,
@@ -151,17 +204,39 @@ export default function AgentRunTab({ resetKey = 0, modeChanged = async () => {}
   // One turn = one real run. The chat IS the real wire, so the workspace is switched to real
   // before the first run (the Scenarios tab keeps its own mode). The person answers the parked
   // elicitation in the chat.
-  const ensureReal = async () => {
+  const ensureReal = async (generation) => {
+    const current = () => operation.current === generation;
+    const requestedAt = modeOrder.current;
+    const requestedResetOrder = resetOrder.current;
     const info = await getInfo();
-    if (info?.source !== "real") {
+    if (requestedAt !== modeOrder.current) return false; // a newer synchronous header/Reset choice need not render first
+    if (current() && info?.source !== "real") {
       // The prompt is already visibly working, so the modal is suppressed before writing the
       // optional remembered flag and before the mode changes, even with blocked storage.
       runActive(true);
       const reply = await postMode("real");
+      // The prompt itself must remain fenced across Reset. A successful mode write is separate
+      // authoritative state: Reset retains it, and its late success still needs to refresh the UI.
+      // Report refusal without reconciliation; reconcile success even when this run cannot continue.
+      if (reply.source !== "real") {
+        // The displayed mode already is this refusal's authoritative source. Reaccepting it would
+        // advance the App token and make this catch discard its own visible refusal.
+        throw Object.assign(new Error("The lab refused the old generation's mode choice. Start over, then choose the prompt again."), { code: "workspace_reset" });
+      }
+      if (!current() || requestedAt !== modeOrder.current) {
+        // Reset is not a competing mode choice. A newer header choice is: never reconcile an old
+        // Real receipt over that visitor's pending or accepted choice. An explicit same-mode
+        // choice can also invalidate the run without changing this component's operation token.
+        if (requestedResetOrder !== resetOrder.current) await modeChanged("real", true);
+        return false;
+      }
       try { sessionStorage.setItem("mel-mode-seen-real", "1"); } catch { /* suppress still protects the run */ }
-      // The scenario id, scenario list and diagram all move to Real after the successful reply.
-      await modeChanged(reply.source);
+      // This prompt's own accepted mode advances the App token. It is not a competing choice;
+      // current() still refutes the run if Reset or the header won while its reply was in flight.
+      modeSeen.current = modeOrder.current + 1;
+      await modeChanged("real");
     }
+    return true;
   };
   const say = async (text) => {
     const id = Date.now();
@@ -172,11 +247,22 @@ export default function AgentRunTab({ resetKey = 0, modeChanged = async () => {}
       setTurns((t) => t.map((x) => (x.id === id ? { id, you: text, who: "Agent", outcome: null, text: "I can book a flight (a form elicitation), take an API key on the server's own page (URL mode), or replay a captured credential. Try: \"Show my trip\", \"Store my API key\", or \"Replay that credential an hour later\"." } : x)));
       return;
     }
+    const generation = operation.current;
+    const current = () => operation.current === generation;
+    pending.current.add(id);
     setBusy(true);
     setRun(null); // A new prompt must never inherit the previous run's successful evidence.
     try {
-      await ensureReal();
+      const ready = await ensureReal(generation);
+      if (!current() || !ready) {
+        // Reset or a newer prompt clears pending first, so this rejected prompt cannot erase its
+        // successor. Its own abandoned turn/busy flag must clear even after the operation went stale.
+        finishTurn(id, true);
+        runActive(false);
+        return;
+      }
       const r = await startRun({ scenarioId: scId });
+      if (!current()) return;
       setRun(r);
       // A run that finished without parking (autopilot-style, or a run the server returned done)
       // completes its turn right here; a parked run keeps working until the person answers.
@@ -184,28 +270,37 @@ export default function AgentRunTab({ resetKey = 0, modeChanged = async () => {}
       const rep = doneNow ? replyOf(r) : null;
       setTurns((t) => t.map((x) => (x.id === id ? { ...x, runId: r.id, status: r.status, working: !doneNow, ...(doneNow ? { who: rep?.who ?? "Agent", outcome: rep?.outcome ?? null, text: rep?.text ?? r.outcome ?? "", governance: governanceOf(hopsOf(r)) } : {}) } : x)));
     } catch (e) {
-      setTurns((t) => t.map((x) => (x.id === id ? { id, you: text, who: "Lab server", outcome: "ERROR", text: `The lab did not answer: ${e.message}. Nothing is claimed about the call.` } : x)));
+      if (current()) {
+        runActive(false);
+        setTurns((t) => t.map((x) => (x.id === id ? { id, you: text, who: "Lab server", outcome: "ERROR", text: `The lab did not answer: ${e.message}. Nothing is claimed about the call.` } : x)));
+      }
+    } finally {
+      if (finishTurn(id)) runActive(false);
     }
-    setBusy(false);
   };
 
   // The person answered the parked elicitation: hand it to the lab, the run continues to done.
   const answer = async (action, content) => {
     if (!run) return;
+    const generation = operation.current;
+    const current = () => operation.current === generation;
     setBusy(true);
     try {
       const r = await apiRespond(run.id, action, content);
+      if (!current()) return;
       setRun(r);
       const rep = replyOf(r);
       // A schema error can park the SAME run again with no outcome. Keep its turn working and
       // the corrected form in the chat: there is no agent answer to display yet.
       setTurns((t) => t.map((x) => (x.runId === r.id ? { ...x, working: !rep, ...(rep ? { who: rep.who, outcome: rep.outcome, text: rep.text, governance: governanceOf(hopsOf(r)), status: r.status } : {}) } : x)));
     } catch (e) {
+      if (!current()) return;
       setRun(null); // A failed response submission has no completed run or successful evidence.
       setSelected(null);
       setTurns((t) => t.map((x) => (x.runId === run.id ? { ...x, working: false, who: "Lab server", outcome: "ERROR", text: `The answer did not reach the lab: ${e.message}` } : x)));
+    } finally {
+      if (current()) setBusy(false);
     }
-    setBusy(false);
   };
 
   // The latest parked run owns the dialog; its turn stays "working" until the run completes.
@@ -231,10 +326,15 @@ export default function AgentRunTab({ resetKey = 0, modeChanged = async () => {}
 
   return (
     <AgentRunLayout
+      key={startOverKey}
+      labId="/mcp-elicitation-lab/"
+      onStartOver={startOver}
+      denyHeld={denyHeld}
+      heldAt="the lab's MCP server"
       agent={<AgentColumn
         agent={{ initials: "AI", name: cast.agent, actingFor: `${cast.person} · ${cast.brand}` }}
         now={nowOf(live)}
-        status={working ? "running" : live.held ? "held" : lastReply ? (lastReply.outcome === "DENY" ? "refused" : "done") : "ready"}
+        status={working ? (parked ? "held" : "running") : live.held ? "held" : lastReply ? (lastReply.outcome === "DENY" ? "refused" : "done") : "ready"}
         starter={{ title: `${cast.agent} at ${cast.brand}`, blurb: "Ask in your own words. Each prompt runs the lab's real SDK wire — a real elicitation/create comes back and you answer it right here. The evidence column draws every hop." }}
         turns={turns}
         scrollKey={last?.id}
@@ -243,7 +343,6 @@ export default function AgentRunTab({ resetKey = 0, modeChanged = async () => {}
         composer={{ kind: "chat", onSubmit: say, running: working, maxLength: 400, multiLine: true, placeholder: "Type what the passenger would say" }}
       />}
       evidence={<EvidenceColumn
-        views={["sequence", "reel", "topology", "tokens", "flow"]}
         hops={hops} shown={live.shown} started={live.revealed > 0} selected={selected} onSelect={setSelected} onCloseDetail={() => setSelected(null)}
         working={live.playing} JsonView={Json} onReplay={live.replay} saveTurns={turns.slice(-1)} runKey={run?.id ?? ""}
         decision={lastReply && lastReply.outcome ? { outcome: lastReply.outcome, text: lastReply.text } : null}

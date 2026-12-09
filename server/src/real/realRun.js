@@ -118,6 +118,9 @@ export function createRealLab({ now = () => new Date(), elicitTimeoutMs = 10 * 6
     // the client connects first). Until then an early HTTP hit is a 404, which is correct.
     if (register) register(run.id, () => ctx.handler);
     ctx.settled = new Promise((res) => { ctx.settle = res; });
+    // The original start signal is independent of every later, re-armed respond signal. Reset owns
+    // this awaiter permanently; this continuation must never await a newly parked run's signal.
+    const startSettled = ctx.settled;
     drive(run, ctx)
       .catch((e) => { run.status = 'failed'; run.outcome = `Lab error: ${e?.message ?? e}`; })
       .finally(() => {
@@ -126,7 +129,7 @@ export function createRealLab({ now = () => new Date(), elicitTimeoutMs = 10 * 6
         if (run.status !== 'awaiting_user') close(run.id);
         ctx.settle();
       });
-    await ctx.settled;
+    await startSettled;
     return view(run);
   }
 
@@ -136,8 +139,10 @@ export function createRealLab({ now = () => new Date(), elicitTimeoutMs = 10 * 6
     ctx.server = makeRealServer({ page: ctx.page, onPageStep: ({ elicitationId, action }) => pageStep(run, ctx, { elicitationId, action }, run.user, ctx.scenario.verifyUser !== false) });
     ctx.transport = makeTransport();
     await ctx.server.connect(ctx.transport);
+    if (ctx.closed) return;
     ctx.httpServer = createWireBridge({ transport: ctx.transport, log: (dir, kind, json, note2, method) => log(run, dir, kind, json, note2, method) });
     await new Promise((res) => ctx.httpServer.listen(0, '127.0.0.1', res));
+    if (ctx.closed) return;
     const port = ctx.httpServer.address().port;
 
     // 2. the real client; capabilities come from the scenario (the declared-caps story is part of the lesson)
@@ -198,7 +203,8 @@ export function createRealLab({ now = () => new Date(), elicitTimeoutMs = 10 * 6
       return { action };
     }
     run.pending = dialog; run.status = 'awaiting_user';
-    ctx.settle(); // start() returns while the run is parked (the mock engine's pattern)
+    // Reset permanently releases the original start awaiter; a late elicitation must not re-arm it.
+    if (!ctx.closed) ctx.settle(); // start() returns while the run is parked (the mock engine's pattern)
     const decision = await new Promise((res, rej) => {
       ctx.resolveUser = res;
       const t = setTimeout(() => rej(Object.assign(new Error('the person did not answer in time'), { code: 'elicit_timeout' })), ctx.elicitTimeoutMs ?? elicitTimeoutMs);
@@ -242,11 +248,16 @@ export function createRealLab({ now = () => new Date(), elicitTimeoutMs = 10 * 6
   function close(id) {
     const ctx = ctxs.get(id);
     if (!ctx) return;
+    if (ctx.closed) return;
+    ctx.closed = true;
     try { ctx.resolveUser?.({ action: 'cancel' }); } catch { /* already gone */ }
     for (const t of ctx.timers) clearTimeout(t); ctx.timers.clear();
     try { ctx.transport?.close?.(); } catch { /* already closed */ }
     try { ctx.client?.close?.(); } catch { /* already closed */ }
     try { ctx.httpServer?.closeAllConnections?.(); ctx.httpServer?.close?.(); } catch { /* already closed */ }
+    // Whether start was connecting, running a tool, or parked, Reset must release its awaiter
+    // before the workspace fence rejects it. Resolving an already-parked start is a safe no-op.
+    ctx.settle?.();
     ctxs.delete(id);
   }
 
@@ -260,6 +271,7 @@ export function createRealLab({ now = () => new Date(), elicitTimeoutMs = 10 * 6
     get: (id) => (runs.has(id) ? view(runs.get(id)) : null),
     list: () => [...runs.values()].reverse().map(view),
     runIds: () => [...runs.keys()],
+    cancel(id) { close(id); return runs.delete(id); },
     reset() { for (const id of [...runs.keys()]) close(id); runs.clear(); return { reset: true }; },
     scenarios: Object.keys(REAL_SCENARIOS),
   };

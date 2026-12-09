@@ -8,7 +8,7 @@ import { createApp, DEMO } from '../src/app.js';
 import { createHealth } from '../src/health.js';
 import { LIVE_REFUSAL, modeFrom } from '../src/config.js';
 import { installNetguard, netguardSelfTest } from '../src/netguard.js';
-import { createWorkspaces, workspaceFrom } from '../src/workspaces.js';
+import { createWorkspaces, createRealLabs, workspaceFrom } from '../src/workspaces.js';
 import { applySharedSettings, readSharedSettings } from '../src/settings.js';
 import { assertBindAllowed, portProblem, resolvePort } from '../src/safety.js';
 import { allPassed, runChecks } from '../src/doctor.js';
@@ -59,6 +59,162 @@ describe('health and info', () => {
     expect((await request(app).post('/api/mode')).status).toBe(400);
     expect((await request(app).get('/api/mode')).status).toBe(404, 'there is one toggle endpoint, POST /api/mode');
   });
+  it('Reset permits a fresh mode change after a stamped choice', async () => {
+    const app = make();
+    await request(app).post('/api/mode').set({ 'X-Workspace': 'mode-reset', 'X-Workspace-Change': '1' }).send({ source: 'real' });
+    const cleared = await request(app).post('/api/reset').set({ 'X-Workspace': 'mode-reset', 'If-Workspace-Generation': '0' }).send({});
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.generation).toBe(1);
+    expect(cleared.headers['x-workspace-generation']).toBe(cleared.body.generation.toString(), 'Reset reports the committed generation, not the generation it superseded');
+    expect(cleared.headers['x-workspace-change']).toBe('0', 'Reset clears the persisted mode sequence');
+    const fresh = await request(app).post('/api/mode').set({ 'X-Workspace': 'mode-reset', 'X-Workspace-Change': '1' }).send({ source: 'mock' });
+    expect(fresh.status).toBe(200);
+    expect(fresh.headers['x-workspace-generation']).toBe('1');
+    expect((await request(app).get('/api/info').set('X-Workspace', 'mode-reset')).body.mode).toBe('mock');
+    const beforeReset = await request(app).post('/api/mode').set({ 'X-Workspace': 'mode-reset', 'X-Workspace-Change': '2' }).send({ source: 'real' });
+    expect(beforeReset.headers['x-workspace-change']).toBe('2');
+    const staleOldGeneration = await request(app).post('/api/mode').set({ 'X-Workspace': 'mode-reset', 'X-Workspace-Generation': '0', 'X-Workspace-Change': '3' }).send({ source: 'real' });
+    expect(staleOldGeneration.status).toBe(409);
+    const lateReceipt = await request(app).post('/api/mode').set({ 'X-Workspace': 'mode-reset', 'X-Workspace-Change': '3' }).send({ source: 'mock' });
+    expect(lateReceipt.status).toBe(200);
+    expect(lateReceipt.headers['x-workspace-change']).toBe('3');
+    const beforeResetUnstamped = await request(app).post('/api/mode').set('X-Workspace', 'mode-reset').send({ source: 'real' });
+    expect(beforeResetUnstamped.status).toBe(200);
+    const unstampableOldGeneration = await request(app).post('/api/mode').set({ 'X-Workspace': 'mode-reset', 'X-Workspace-Generation': '0' }).send({ source: 'mock' });
+    expect(unstampableOldGeneration.status).toBe(409);
+    const nextChange = Number(beforeResetUnstamped.headers['x-workspace-change']) + 1;
+    const legacyAfterResetChoice = await request(app).post('/api/mode').set({ 'X-Workspace': 'mode-reset', 'X-Workspace-Change': String(nextChange) }).send({ source: 'mock' });
+    expect(legacyAfterResetChoice.status).toBe(200);
+    expect(legacyAfterResetChoice.headers['x-workspace-change']).toBe(String(nextChange));
+  });
+  it('an old tab can Reset after eviction or a process restart without reviving an old prompt', async () => {
+    let time = new Date('2026-12-08T12:00:00Z');
+    const tokens = ['a'.repeat(32), 'b'.repeat(32), 'c'.repeat(32)];
+    const spaces = createWorkspaces({ now: () => time, incarnation: () => tokens.shift() });
+    const app = createApp({ workspaces: spaces, webDist: '/nonexistent', env: {} });
+    const original = await request(app).get('/api/info').set('X-Workspace', 'w-evicted');
+    await request(app).post('/api/reset').set({ 'X-Workspace': 'w-evicted', 'If-Workspace-Generation': '0' }).send({});
+    time = new Date('2026-12-08T15:00:00Z');
+    const replacement = await request(app).get('/api/info').set('X-Workspace', 'w-evicted');
+    expect(replacement.headers['x-workspace-generation']).toBe('1', 'a recent eviction tombstone retains the fence');
+    expect(replacement.headers['x-workspace-incarnation']).toBe('b'.repeat(32));
+    const oldPrompt = await request(app).post('/api/runs').set({ 'X-Workspace': 'w-evicted', 'X-Workspace-Generation': '0' }).send({ scenarioId: 'form-accept' });
+    expect(oldPrompt.status).toBe(409);
+    const recoveredEviction = await request(app).post('/api/reset').set({
+      'X-Workspace': 'w-evicted', 'If-Workspace-Generation': '1', 'X-Workspace-Previous-Incarnation': 'a'.repeat(32), 'X-Workspace-Observed-Incarnation': 'b'.repeat(32),
+    }).send({});
+    expect(recoveredEviction.body).toMatchObject({ reset: true, generation: 2 });
+    expect(recoveredEviction.body.recreated).toBeUndefined();
+
+    // A process restart has no process-local tombstone. Explicit Start over supplies the token for
+    // the old incarnation; the successful Reset, not an ordinary /api/info read, authorizes adoption.
+    const restart = createApp({ webDist: '/nonexistent', env: {} });
+    const restarted = await request(restart).get('/api/info').set('X-Workspace', 'w-evicted');
+    expect(restarted.headers['x-workspace-generation']).toBe('0');
+    const recovered = await request(restart).post('/api/reset').set({
+      'X-Workspace': 'w-evicted', 'If-Workspace-Generation': '2', 'X-Workspace-Previous-Incarnation': 'b'.repeat(32), 'X-Workspace-Observed-Incarnation': restarted.headers['x-workspace-incarnation'],
+    }).send({});
+    expect(recovered.body).toMatchObject({ reset: true, generation: 1, recreated: true });
+    const repeated = await request(restart).post('/api/reset').set({
+      'X-Workspace': 'w-evicted', 'If-Workspace-Generation': '2', 'X-Workspace-Previous-Incarnation': 'b'.repeat(32), 'X-Workspace-Observed-Incarnation': restarted.headers['x-workspace-incarnation'],
+    }).send({});
+    expect(repeated.status).toBe(409);
+    const next = await request(restart).post('/api/mode').set({
+      'X-Workspace': 'w-evicted', 'X-Workspace-Generation': '1', 'X-Workspace-Change': '1',
+    }).send({ source: 'real' });
+    expect(next.status).toBe(200);
+    expect((await request(restart).post('/api/runs').set({ 'X-Workspace': 'w-evicted', 'X-Workspace-Generation': '2' }).send({ scenarioId: 'form-accept-real' })).status).toBe(409);
+  });
+
+  it('an expired tombstone still requires a well-formed explicit recovery handshake', async () => {
+    let time = new Date('2026-12-08T12:00:00Z');
+    const tokens = ['a'.repeat(32), 'b'.repeat(32), 'c'.repeat(32)];
+    const app = createApp({ workspaces: createWorkspaces({ now: () => time, idleMs: 1000, incarnation: () => tokens.shift() }), webDist: '/nonexistent', env: {} });
+    const original = await request(app).get('/api/info').set('X-Workspace', 'w-expired');
+    await request(app).post('/api/reset').set({ 'X-Workspace': 'w-expired', 'If-Workspace-Generation': '0' }).send({});
+    time = new Date('2026-12-08T12:01:00Z');
+    const replacement = await request(app).get('/api/info').set('X-Workspace', 'w-expired');
+    expect(replacement.headers['x-workspace-generation']).toBe('1');
+    expect(replacement.headers['x-workspace-incarnation']).toBe('b'.repeat(32));
+    for (const [previous, observed, expected] of [
+      ['not-an-incarnation', replacement.headers['x-workspace-incarnation'], '5'],
+      [original.headers['x-workspace-incarnation'], 'not-an-incarnation', '5'],
+      [original.headers['x-workspace-incarnation'], replacement.headers['x-workspace-incarnation'], '0'],
+    ]) {
+      const refused = await request(app).post('/api/reset').set({ 'X-Workspace': 'w-expired', 'If-Workspace-Generation': expected, 'X-Workspace-Previous-Incarnation': previous, 'X-Workspace-Observed-Incarnation': observed }).send({});
+      expect(refused.status, JSON.stringify({ previous, observed, expected, headers: refused.headers, body: refused.body })).toBe(409);
+      expect(refused.body.error).toBe('workspace_reset');
+    }
+    const recovered = await request(app).post('/api/reset').set({ 'X-Workspace': 'w-expired', 'If-Workspace-Generation': '5', 'X-Workspace-Previous-Incarnation': original.headers['x-workspace-incarnation'], 'X-Workspace-Observed-Incarnation': replacement.headers['x-workspace-incarnation'] }).send({});
+    expect(recovered.status).toBe(200);
+    expect(recovered.body).toMatchObject({ reset: true, recreated: true, generation: 2 });
+    expect(recovered.headers['x-workspace-incarnation']).toBe('c'.repeat(32));
+  });
+
+  it('a matching generation with stale proof performs an ordinary Reset, not a recovery', async () => {
+    const app = createApp({ webDist: '/nonexistent', env: {} });
+    const current = await request(app).get('/api/info').set('X-Workspace', 'w-current-proof');
+    await request(app).post('/api/reset').set({ 'X-Workspace': 'w-current-proof', 'If-Workspace-Generation': '0' }).send({});
+    const reset = await request(app).post('/api/reset').set({ 'X-Workspace': 'w-current-proof', 'If-Workspace-Generation': '1', 'X-Workspace-Previous-Incarnation': 'a'.repeat(32), 'X-Workspace-Observed-Incarnation': current.headers['x-workspace-incarnation'] }).send({});
+    expect(reset.status).toBe(200);
+    expect(reset.body).toMatchObject({ reset: true, generation: 2 });
+    expect(reset.body.recreated).toBeUndefined();
+    expect(reset.headers['x-workspace-incarnation']).toBe(current.headers['x-workspace-incarnation']);
+  });
+
+  it('bounded tombstone capacity cannot restart a retained generation without Start over proof', async () => {
+    const tokens = Array.from({ length: 8 }, (_, n) => String(n + 1).repeat(32));
+    const spaces = createWorkspaces({ max: 1, incarnation: () => tokens.shift() });
+    const app = createApp({ workspaces: spaces, webDist: '/nonexistent', env: {} });
+    await request(app).post('/api/reset').set({ 'X-Workspace': 'w-capacity', 'If-Workspace-Generation': '0' }).send({});
+    const original = await request(app).get('/api/info').set('X-Workspace', 'w-capacity');
+    await request(app).get('/api/info').set('X-Workspace', 'w-other');
+    const retained = await request(app).get('/api/info').set('X-Workspace', 'w-capacity');
+    expect(retained.headers['x-workspace-generation']).toBe('1');
+    await request(app).get('/api/info').set('X-Workspace', 'w-other');
+    await request(app).get('/api/info').set('X-Workspace', 'w-other-2');
+    const replaced = await request(app).get('/api/info').set('X-Workspace', 'w-capacity');
+    expect(replaced.headers['x-workspace-generation']).toBe('0');
+    const withoutProof = await request(app).post('/api/reset').set({ 'X-Workspace': 'w-capacity', 'If-Workspace-Generation': '1' }).send({});
+    expect(withoutProof.status).toBe(409);
+    const recovered = await request(app).post('/api/reset').set({ 'X-Workspace': 'w-capacity', 'If-Workspace-Generation': '1', 'X-Workspace-Previous-Incarnation': original.headers['x-workspace-incarnation'], 'X-Workspace-Observed-Incarnation': replaced.headers['x-workspace-incarnation'] }).send({});
+    expect(recovered.status).toBe(200);
+    expect(recovered.body).toMatchObject({ reset: true, recreated: true, generation: 1 });
+  });
+
+  it('an older mode change cannot replace a newer acknowledged mode', async () => {
+    const app = make();
+    const initial = await request(app).get('/api/info').set('X-Workspace', 'mode-race');
+    const older = Number(initial.headers['x-workspace-change']) + 1;
+    const newer = older + 1;
+    const mock = await request(app).post('/api/mode').set({ 'X-Workspace': 'mode-race', 'X-Workspace-Change': String(newer) }).send({ source: 'mock' });
+    expect(mock.status).toBe(200);
+    expect(mock.body).toEqual({ source: 'mock', realAvailable: true });
+    const stale = await request(app).post('/api/mode').set({ 'X-Workspace': 'mode-race', 'X-Workspace-Change': String(older) }).send({ source: 'real' });
+    expect(stale.status).toBe(409);
+    expect(stale.body.error).toBe('stale_mode');
+    expect((await request(app).get('/api/info').set('X-Workspace', 'mode-race')).body.mode).toBe('mock');
+    for (const change of ['-1', 'NaN', '1.5']) {
+      const malformed = await request(app).post('/api/mode').set({ 'X-Workspace': 'mode-race', 'X-Workspace-Change': change }).send({ source: 'real' });
+      expect(malformed.status).toBe(400);
+    }
+    const repeated = await request(app).post('/api/mode').set({ 'X-Workspace': 'mode-race', 'X-Workspace-Change': String(newer) }).send({ source: 'real' });
+    expect(repeated.status).toBe(409);
+    expect(repeated.body.error).toBe('stale_mode');
+  });
+  it('unversioned mode callers keep working and are rejected when a later browser stamped', async () => {
+    const app = make();
+    const workspace = { 'X-Workspace': 'legacy-mode-writes' };
+    const initial = await request(app).post('/api/mode').set(workspace).set('X-Workspace-Change', '1').send({ source: 'mock' });
+    expect(initial.status).toBe(200);
+    expect(initial.headers['x-workspace-change']).toBe('1');
+    const real = await request(app).post('/api/mode').set(workspace).send({ source: 'real' });
+    expect(real.status).toBe(200);
+    const stale = await request(app).post('/api/mode').set(workspace).set('X-Workspace-Change', '1').send({ source: 'mock' });
+    expect(stale.status).toBe(409);
+    expect(stale.body.error).toBe('stale_mode');
+    expect((await request(app).get('/api/info').set(workspace)).body.mode).toBe('real');
+  });
   it('cites its spec sources and lists what it did not read', async () => {
     const s = (await request(make()).get('/api/spec')).body;
     expect(s.pages.map((p) => p.id)).toEqual(['2025-11-25', 'draft']);
@@ -101,6 +257,75 @@ describe('API', () => {
     expect(bad.pending.errors.travelers).toBeTruthy();
     const done = (await a.post(`/api/runs/${run.id}/respond`).send({ action: 'accept', content: { travelers: 2, date: '2026-11-30' } })).body;
     expect(done.status).toBe('done');
+  });
+  it('Reset fences a start which already began: its Real wire is closed and no run remains', async () => {
+    const realLabs = createRealLabs();
+    const workspaces = createWorkspaces({ realLabs });
+    const app = createApp({ health: health(), workspaces, realLabs, webDist: '/nonexistent' });
+    await request(app).post('/api/mode').set('X-Workspace', 'reset-race').send({ source: 'real' });
+    // Supertest is lazy: attach the response continuation so the POST actually reaches the app.
+    // Then wait for its synchronous registration before Reset, not merely for request() to return.
+    // Holding the facade (not the SDK wire) makes this test deterministic: registration alone does
+    // not prove start() is unresolved. A start may already be parked and send its 201 before Reset.
+    const real = workspaces.get('reset-race').real;
+    const actualStart = real.start;
+    let releaseStart;
+    const startingSettled = new Promise((resolve) => { releaseStart = resolve; });
+    vi.spyOn(real, 'start').mockImplementationOnce(async (opts) => {
+      const result = await actualStart(opts);
+      await startingSettled;
+      return result;
+    });
+    const starting = request(app).post('/api/runs').set('X-Workspace', 'reset-race').send({ scenarioId: 'form-accept-real' }).then((r) => r);
+    await vi.waitFor(() => expect(realLabs.size()).toBe(1));
+    const cleared = await request(app).post('/api/reset').set('X-Workspace', 'reset-race').send({});
+    expect(cleared.body).toMatchObject({ reset: true, workspace: 'reset-race' });
+    releaseStart();
+    const started = await starting;
+    expect(started.status).toBe(409);
+    expect(started.body.error).toBe('workspace_reset');
+    expect(cleared.body.generation).toBe(1);
+    expect(realLabs.size()).toBe(0);
+    expect(workspaces.get('reset-race').list()).toEqual([]);
+    expect((await request(app).get('/api/runs').set('X-Workspace', 'reset-race')).body.runs).toEqual([]);
+    const next = await request(app).post('/api/runs').set('X-Workspace', 'reset-race').set('X-Workspace-Generation', cleared.body.generation).send({ scenarioId: 'form-accept-real', autopilot: true });
+    expect(next.status).toBe(201);
+    expect(next.body.outcome).toMatch(/Booked 4 traveler/);
+  });
+  it('workspace eviction closes and unregisters its Real wire handlers', async () => {
+    const realLabs = createRealLabs();
+    const workspaces = createWorkspaces({ realLabs, max: 1 });
+    const app = createApp({ health: health(), workspaces, realLabs, webDist: '/nonexistent', env: {} });
+    await request(app).post('/api/mode').set('X-Workspace', 'evicted-wire').send({ source: 'real' });
+    const started = await request(app).post('/api/runs').set('X-Workspace', 'evicted-wire').send({ scenarioId: 'form-accept-real', autopilot: true });
+    expect(started.status).toBe(201);
+    expect(realLabs.size()).toBe(1);
+    workspaces.get('a-different-workspace');
+    expect(realLabs.size()).toBe(0);
+    const oldWire = await request(app).get(`/mcp/real/${started.body.id}`);
+    expect(oldWire.status).toBe(404);
+    expect(oldWire.body).toEqual({ error: 'not_found' });
+  });
+  it('Reset fences a delayed old start before it can register, without consuming a newer start', async () => {
+    const app = make();
+    await request(app).post('/api/reset').set('X-Workspace', 'delayed-start').set('If-Workspace-Generation', '0').send({});
+    const malformed = await request(app).post('/api/runs').set('X-Workspace', 'delayed-start').set('X-Workspace-Generation', 'NaN').send({ scenarioId: 'form-accept' });
+    expect(malformed.status).toBe(409);
+    expect(malformed.body.error).toBe('workspace_reset');
+    expect((await request(app).get('/api/runs').set('X-Workspace', 'delayed-start')).body.runs).toEqual([]);
+    const old = await request(app).post('/api/runs').set('X-Workspace', 'delayed-start').set('X-Workspace-Generation', '0').send({ scenarioId: 'form-accept' });
+    expect(old.status).toBe(409);
+    expect(old.body.error).toBe('workspace_reset');
+    expect(old.headers['x-workspace-generation']).toBe('1');
+    const next = await request(app).post('/api/runs').set('X-Workspace', 'delayed-start').set('X-Workspace-Generation', '1').send({ scenarioId: 'form-accept', autopilot: true });
+    expect(next.status).toBe(201);
+    expect(next.body.outcome).toMatch(/Booked 4 traveler/);
+    // An out-of-order retry of the old Reset cannot clear the new generation's run.
+    const repeated = await request(app).post('/api/reset').set('X-Workspace', 'delayed-start').set('If-Workspace-Generation', '0').send({});
+    expect(repeated.status).toBe(409);
+    expect(repeated.body.error).toBe('workspace_reset');
+    expect(repeated.headers['x-workspace-generation']).toBe('1');
+    expect((await request(app).get('/api/runs').set('X-Workspace', 'delayed-start')).body.runs.map((r) => r.id)).toEqual([next.body.id]);
   });
   it('validates input, with honest status codes, and never echoes what was typed', async () => {
     const a = request.agent(make());
@@ -268,9 +493,9 @@ describe('rule 13: one workspace never touches another', () => {
     const a = ws(app, 'tab-a'); const b = ws(app, 'tab-b');
     await a.post('/api/runs', { scenarioId: 'form-accept' }); // A has a parked run
     expect((await b.get('/api/runs')).body.runs).toHaveLength(0);
-    expect((await b.post('/api/reset')).body).toEqual({ reset: true, workspace: 'tab-b' });
+    expect((await b.post('/api/reset')).body).toMatchObject({ reset: true, workspace: 'tab-b' });
     expect((await a.get('/api/runs')).body.runs).toHaveLength(1); // B's reset did nothing to A
-    expect((await a.post('/api/reset')).body).toEqual({ reset: true, workspace: 'tab-a' });
+    expect((await a.post('/api/reset')).body).toMatchObject({ reset: true, workspace: 'tab-a' });
     expect((await a.get('/api/runs')).body.runs).toHaveLength(0); // A's own reset really clears A's runs
     expect((await request(app).get('/api/runs')).body.runs).toHaveLength(0); // no header: the "default" workspace
     expect((await request(app).post('/api/reset').send({})).body.workspace).toBe('default');

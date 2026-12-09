@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, fireEvent, waitFor, cleanup, within } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, cleanup, within, act } from "@testing-library/react";
 import App, { MOCK_LINE } from "./App.jsx";
+import * as api from "./api.js";
 import { buildGraph, linkOf } from "./FlowDiagram.jsx";
 import { forgetWorkspace, workspaceId } from "./workspace.js";
 import { setJsonView } from "./components/JsonPane.jsx";
@@ -25,7 +26,7 @@ vi.mock("@xyflow/react", async () => {
 });
 // The Form | JSON choice is shared module state: every test starts on Form and says which view it reads.
 beforeEach(() => { setJsonView("form"); });
-afterEach(() => { cleanup(); window.location.hash = ""; });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); window.location.hash = ""; });
 
 const SCEN = [
   { id: "form-accept", group: "Form mode", title: "Form: accept", blurb: "b1", tool: "t", spec: ["Form Mode"], expectedFindings: [] },
@@ -55,20 +56,24 @@ const URL_PENDING = { kind: "url", mode: "url", server: { name: "Example MCP", v
 
 function mockApi({ runs = [], gate = null } = {}) {
   const queue = [...runs]; const calls = [];
+  const reply = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "x-workspace-generation": "0" } });
   globalThis.fetch = vi.fn(async (url, init) => {
     calls.push({ url, body: init?.body ? JSON.parse(init.body) : null, headers: init?.headers ?? {} });
     const clean = url.split("?")[0];
     if (clean === "/api/mode") { // the server switches the workspace mode (mock | real both succeed)
-      return { ok: true, status: 200, json: async () => ({ source: calls[calls.length - 1].body?.source ?? "mock", realAvailable: true }) };
+      return reply({ source: calls[calls.length - 1].body?.source ?? "mock", realAvailable: true });
     }
-    if (clean === "/api/gateway-check") return { ok: false, status: 409, json: async () => ({ error: "mock_mode", message: "owner-gated" }) };
+    if (clean === "/api/gateway-check") return reply({ error: "mock_mode", message: "owner-gated" }, 409);
     const body = clean === "/api/shelf" ? { shelfUrl: null } : clean === "/api/scenarios" ? { scenarios: SCEN } : clean === "/api/spec" ? SPEC : clean === "/api/info" ? INFO : clean === "/api/diagram" ? DIAGRAM : clean === "/api/talk-track" ? { talkTrack: TALK } : clean === "/api/reset" ? { reset: true } : queue.shift();
     if (gate && (clean === "/api/runs" || clean.includes("/respond"))) await gate; // a run stays in flight until the test opens the gate
-    return { ok: true, status: 200, json: async () => body };
+    if (body instanceof Error) return reply({ error: "request_failed", message: body.message }, 503);
+    return reply(body);
   });
   return calls;
 }
 const base = { id: "r1", scenarioId: "form-accept", user: "alice", caps: { form: {}, url: {} }, traceId: "a".repeat(32), findings: [], flags: {}, outcome: null };
+const completed = (id, outcome) => ({ ...base, id, status: "done", pending: null, outcome, transcript: [T(1, "client→server", "request", { method: "initialize" })] });
+const deferred = () => { let resolve, reject; const promise = new Promise((done, fail) => { resolve = done; reject = fail; }); return { promise, resolve, reject }; };
 // The Scenario label renders before getScenarios() resolves, so wait for the scenarios themselves (the options exist only after the fetch).
 // The chat is the landing view; the scenario tests navigate to the Scenarios tab (the old page) first.
 const ready = () => waitFor(async () => { window.location.hash = "#scenarios"; expect(screen.getByLabelText("Scenario")).toBeInTheDocument(); expect(screen.getByRole("option", { name: "Form: accept" })).toBeInTheDocument(); });
@@ -128,6 +133,35 @@ describe("App", () => {
     render(<App />);
     await ready();
     expect(screen.queryByTestId("mode-modal")).toBeNull();
+  });
+
+  it("a reload of the same Real workspace keeps the Real badge, disclosure, page data and execution", async () => {
+    mockApi({ runs: [completed("real-after-reload", "Real wire completed after reload")] });
+    const first = render(<App />);
+    await ready();
+    fireEvent.click(screen.getByTestId("mode-modal-ok"));
+    fireEvent.click(screen.getByTestId("mode-real"));
+    await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"));
+    first.unmount();
+
+    // The same server workspace now answers cold-start /api/info with its persisted Real mode.
+    vi.spyOn(api, "getInfo").mockResolvedValue({ ...INFO, mode: "real", source: "real", simulated: false });
+    vi.spyOn(api, "getScenarios").mockResolvedValue({ scenarios: [{ id: "form-accept-real", group: "Form mode", title: "Real wire after reload", blurb: "b", tool: "t", spec: ["Form Mode"], expectedFindings: [] }] });
+    vi.spyOn(api, "getDiagram").mockResolvedValue({ ...DIAGRAM, nodes: DIAGRAM.nodes.map((node) => ({ ...node, label: `${node.label} (Real reload)` })) });
+    window.location.hash = ""; // an actual reload of the Agent-run URL, not a tab change
+    sessionStorage.removeItem("mel-mode-seen-real"); // also prove the disclosure describes the persisted mode
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId("mode-modal")).toHaveAttribute("data-mode", "real"));
+    window.location.hash = "#scenarios";
+    await waitFor(() => expect(screen.getByLabelText("Scenario")).toHaveValue("form-accept-real"));
+    expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByTestId("mode-modal")).toHaveAttribute("data-mode", "real");
+    expect(screen.getByTestId("mode-modal")).toHaveTextContent("REAL mode (lab-local)");
+    expect(screen.getByTestId("node-client")).toHaveTextContent("Client (mock) (Real reload)");
+    fireEvent.click(screen.getByTestId("mode-modal-ok"));
+    fireEvent.click(runButton());
+    expect(await screen.findByTestId("outcome")).toHaveTextContent("Real wire completed after reload");
   });
 
   it("choosing Real switches the workspace mode: POST /api/mode, the badge flips, scenarios reload, no modal pop over the session", async () => {
@@ -268,6 +302,142 @@ describe("App", () => {
     await waitFor(() => expect(screen.getByLabelText("Message 1")).toBeInTheDocument());
     expect(screen.getByText("no elicitation capability")).toBeInTheDocument();
     expect(screen.queryByLabelText("Client capabilities")).not.toBeInTheDocument();
+  });
+});
+
+describe("Page-data and Scenarios Reset operation fences", () => {
+  it("an early failed mode selection does not discard the initial Mock page data", async () => {
+    const initial = Object.fromEntries(["/api/scenarios", "/api/diagram"].map((url) => [url, deferred()]));
+    const mode = deferred();
+    const reply = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "x-workspace-generation": "0" } });
+    let firstScenarioRead = true;
+    let firstDiagramRead = true;
+    globalThis.fetch = vi.fn(async (url) => {
+      const clean = String(url).split("?")[0];
+      if (clean === "/api/scenarios" && firstScenarioRead) { firstScenarioRead = false; return initial[clean].promise; }
+      if (clean === "/api/diagram" && firstDiagramRead) { firstDiagramRead = false; return initial[clean].promise; }
+      if (clean === "/api/mode") return mode.promise;
+      if (clean === "/api/info") return reply(INFO);
+      if (clean === "/api/spec") return reply(SPEC);
+      if (clean === "/api/shelf") return reply({ shelfUrl: null });
+      if (clean === "/api/talk-track") return reply({ talkTrack: TALK });
+      return reply({});
+    });
+    sessionStorage.setItem("mel-mode-seen-mock", "1");
+    window.location.hash = "#scenarios";
+    render(<App />);
+    await waitFor(() => expect(screen.getByLabelText("Scenario")).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("mode-real"));
+    await waitFor(() => expect(globalThis.fetch.mock.calls.some(([url]) => String(url).split("?")[0] === "/api/mode")).toBe(true));
+    await act(async () => { mode.resolve(reply({ error: "real_unavailable", message: "Real is temporarily unavailable" }, 503)); });
+    await waitFor(() => expect(screen.getByTestId("live-refusal")).toHaveTextContent("Real is temporarily unavailable"));
+    await act(async () => {
+      initial["/api/scenarios"].resolve(reply({ scenarios: SCEN }));
+      initial["/api/diagram"].resolve(reply(DIAGRAM));
+    });
+    expect(screen.getByLabelText("Scenario")).toHaveValue("form-accept");
+    expect(screen.getByTestId("node-client")).toHaveTextContent("Client (mock)");
+    expect(screen.getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("live-refusal")).toHaveTextContent("Real is temporarily unavailable");
+  });
+
+  it.each(["success", "failure"])("initial scenario/diagram %s cannot replace a completed Real refresh", async (outcome) => {
+    const initial = Object.fromEntries(["/api/scenarios", "/api/diagram"].map((url) => [url, deferred()]));
+    const realDiagram = { ...DIAGRAM, nodes: DIAGRAM.nodes.map((n) => ({ ...n, label: `${n.label} (Real)` })) };
+    const realScenarios = [{ id: "form-accept-real", group: "Form mode", title: "Real wire: form", blurb: "b", tool: "t", spec: ["Form Mode"], expectedFindings: [] }];
+    const reply = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "x-workspace-generation": "0" } });
+    let firstScenarioRead = true;
+    let firstDiagramRead = true;
+    globalThis.fetch = vi.fn(async (url) => {
+      const clean = String(url).split("?")[0];
+      if (clean === "/api/scenarios" && firstScenarioRead) { firstScenarioRead = false; return initial[clean].promise; }
+      if (clean === "/api/diagram" && firstDiagramRead) { firstDiagramRead = false; return initial[clean].promise; }
+      if (clean === "/api/reset") return reply({ reset: true });
+      if (clean === "/api/mode") return reply({ source: "real", realAvailable: true });
+      if (clean === "/api/runs") return reply(completed("r-real", "Real run available"));
+      if (clean === "/api/scenarios") return reply({ scenarios: realScenarios });
+      if (clean === "/api/diagram") return reply(realDiagram);
+      if (clean === "/api/info") return reply(INFO);
+      if (clean === "/api/spec") return reply(SPEC);
+      if (clean === "/api/shelf") return reply({ shelfUrl: null });
+      if (clean === "/api/talk-track") return reply({ talkTrack: TALK });
+      return reply({});
+    });
+    sessionStorage.setItem("mel-mode-seen-mock", "1");
+    window.location.hash = "#scenarios";
+    render(<App />);
+    await waitFor(() => expect(screen.getByLabelText("Scenario")).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("mode-real"));
+    await waitFor(() => expect(screen.getByTestId("node-client")).toHaveTextContent("Client (mock) (Real)"));
+    await waitFor(() => expect(screen.getByLabelText("Scenario")).toHaveValue("form-accept-real"));
+    await act(async () => {
+      if (outcome === "success") {
+        initial["/api/scenarios"].resolve(reply({ scenarios: SCEN }));
+        initial["/api/diagram"].resolve(reply(DIAGRAM));
+      } else {
+        initial["/api/scenarios"].resolve(reply({ error: "obsolete", message: "obsolete scenarios failure" }, 503));
+        initial["/api/diagram"].resolve(reply({ error: "obsolete", message: "obsolete diagram failure" }, 503));
+      }
+    });
+    await act(async () => {});
+    expect(screen.getByLabelText("Scenario")).toHaveValue("form-accept-real");
+    expect(screen.getByTestId("node-client")).toHaveTextContent("Client (mock) (Real)");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it.each([
+    ["start success", false, () => completed("old-start", "obsolete start restored")],
+    ["start failure", true, () => new Error("obsolete start failure")],
+  ])("Reset fences a delayed Scenarios %s, including its error and busy cleanup", async (name, fails, result) => {
+    const gate = deferred();
+    const start = vi.spyOn(api, "startRun").mockReturnValueOnce(gate.promise);
+    mockApi();
+    render(<App />);
+    await ready();
+    fireEvent.click(runButton());
+    await waitFor(() => expect(start).toHaveBeenCalledOnce());
+    await waitFor(() => expect(runButton()).toHaveAttribute("aria-disabled", "true"));
+    fireEvent.click(screen.getByTestId("reset"));
+    await waitFor(() => expect(screen.getByText(/Reset: your workspace's runs are cleared/)).toBeInTheDocument());
+    expect(runButton()).toHaveAttribute("aria-disabled", "false");
+    await act(async () => { if (fails) gate.reject(result()); else gate.resolve(result()); });
+    await act(async () => { fireEvent.change(screen.getByLabelText("Speed"), { target: { value: "2" } }); });
+    expect(screen.queryByText("obsolete start restored")).toBeNull();
+    expect(screen.queryByText("obsolete start failure")).toBeNull();
+    expect(screen.queryByLabelText("Protocol transcript")).toBeNull();
+    expect(runButton()).toHaveAttribute("aria-disabled", "false");
+  });
+
+  it.each([
+    ["response success", false, () => completed("r1", "obsolete response restored")],
+    ["response failure", true, () => new Error("obsolete response failure")],
+  ])("Reset fences a delayed Scenarios %s", async (name, fails, result) => {
+    const gate = deferred();
+    const reply = vi.spyOn(api, "respond").mockReturnValueOnce(gate.promise);
+    const parked = { ...base, status: "awaiting_user", pending: { ...FORM_PENDING, fields: FORM_PENDING.fields.filter((f) => f.name === "travelers") }, transcript: [T(1, "client→server", "request", { method: "initialize", json: { method: "initialize" } })] };
+    mockApi({ runs: [parked] });
+    render(<App />);
+    await ready();
+    fireEvent.click(runButton());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Simulate again" })).toHaveAttribute("aria-disabled", "false"));
+    fireEvent.click(screen.getByRole("button", { name: "Simulate again" }));
+    await waitFor(() => expect(screen.getByRole("dialog", { name: "Client dialog" })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByLabelText("Message 1")).toBeInTheDocument());
+    const dialog = screen.getByRole("dialog", { name: "Client dialog" });
+    await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: "Cancel", exact: true })); });
+    await waitFor(() => expect(reply).toHaveBeenCalledOnce());
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Cancel", exact: true })).toHaveAttribute("aria-disabled", "true"));
+    fireEvent.click(screen.getByTestId("reset"));
+    await waitFor(() => expect(screen.getByText(/Reset: your workspace's runs are cleared/)).toBeInTheDocument());
+    expect(runButton()).toHaveAttribute("aria-disabled", "false");
+    await waitFor(() => expect(screen.getByTestId("reset-status")).toHaveTextContent("your workspace's runs are cleared"));
+    await act(async () => { if (fails) gate.reject(result()); else gate.resolve(result()); });
+    await act(async () => { fireEvent.change(screen.getByLabelText("Speed"), { target: { value: "2" } }); });
+    expect(screen.queryByText("obsolete response restored")).toBeNull();
+    expect(screen.queryByText("obsolete response failure")).toBeNull();
+    expect(screen.queryByLabelText("Protocol transcript")).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Client dialog" })).toBeNull();
+    expect(runButton()).toHaveAttribute("aria-disabled", "false");
   });
 });
 
