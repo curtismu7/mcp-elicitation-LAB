@@ -10,7 +10,7 @@ import ActorCard from "../evidence/ActorCard.jsx";
 import SequenceView from "../evidence/SequenceView.jsx";
 import { AIRLINE } from "../brand/airlineBrand.js";
 import { forgetWorkspace } from "../workspace.js";
-import { postMode, resetServer } from "../api.js";
+import { postMode, resetServer, startRun } from "../api.js";
 import { runToJson } from "../agent-run/runFile.js";
 import { ConsumerViewContext } from "../agent-run/consumerView.js";
 
@@ -71,8 +71,8 @@ function mockApi() {
     const clean = String(url).split("?")[0];
     const body = init?.body ? JSON.parse(init.body) : null;
     calls.push({ url: clean, body, headers: init?.headers ?? {} });
-    if (clean === "/api/info") return ok({ ...INFO, source: body?.source ?? "mock", mode: body?.source ?? "mock" });
-    if (clean === "/api/scenarios") return ok({ scenarios: queue.scenarios ?? SCEN_MOCK, mode: "mock" });
+    if (clean === "/api/info") return ok({ ...INFO, source: queue.infoSource ?? body?.source ?? "mock", mode: queue.infoSource ?? body?.source ?? "mock" });
+    if (clean === "/api/scenarios") return ok({ scenarios: queue.scenarios ?? (queue.infoSource === "real" ? REAL_SCEN : SCEN_MOCK), mode: queue.infoSource ?? "mock" });
     if (clean === "/api/spec") return ok(SPEC);
     if (clean === "/api/talk-track") return ok({ talkTrack: TALK });
     if (clean === "/api/diagram") return ok(DIAGRAM);
@@ -472,6 +472,21 @@ describe("chat-first: the agent is the landing view (criterion 21)", () => {
     expect(calls.filter((call) => call.url.endsWith("/respond"))).toHaveLength(1);
   });
 
+  it("Scenarios Reset accepts a recreated workspace's authoritative Mock mode and page", async () => {
+    const calls = mockApi();
+    queue.infoSource = "real";
+    window.location.hash = "#scenarios";
+    render(<App />);
+    await waitFor(() => expect(screen.getByLabelText("Scenario")).toHaveValue("form-accept-real"));
+    await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"));
+    queue.infoSource = "mock";
+    fireEvent.click(screen.getByTestId("reset"));
+    await screen.findByTestId("reset-scenarios-status");
+    await waitFor(() => expect(screen.getByLabelText("Scenario")).toHaveValue("form-accept"));
+    await waitFor(() => expect(screen.getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "true"));
+    expect(calls.filter((call) => call.url === "/api/reset")).toHaveLength(1);
+  });
+
   it("criterion 25: canonical TopMenu ignores a same-value Mock press without issuing a mode write", async () => {
     mockApi();
     render(<App />);
@@ -551,6 +566,44 @@ describe("chat-first: the agent is the landing view (criterion 21)", () => {
     expect(respond).toHaveBeenCalledExactlyOnceWith("stalled-cancel", "cancel");
     finishCancel();
     await expect(result).resolves.toBe(false);
+    vi.useRealTimers();
+  });
+
+  it.each(["header", "public-event"])("a stalled hold denial keeps the form and blocks repeated %s Reset without stranding later writes", async (_route) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const parked = PARKED("stalled-reset");
+    const calls = mockApi();
+    const transport = globalThis.fetch.getMockImplementation();
+    globalThis.fetch.mockImplementation(async (url, init) => {
+      if (String(url) !== `/api/runs/${parked.id}/respond`) return transport(url, init);
+      calls.push({ url: String(url), body: JSON.parse(init.body), headers: init.headers });
+      return new Promise(() => {});
+    });
+    render(<AgentRunTab modeOrder={{ current: 0 }} shellBar={{ onReset: vi.fn() }} />);
+    await readyDetails();
+    queue.runs = [parked];
+    await type("Show my trip");
+    await vi.waitFor(() => expect(screen.getByTestId("chat-elicit")).toBeInTheDocument());
+    const chatKey = "agent-run.chat:mcp-elicitation-lab";
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "controlled draft" } });
+    sessionStorage.setItem(chatKey, JSON.stringify({ v: 1, turns: [{ said: "Saved conversation", status: "done" }] }));
+    expect(screen.getByTestId("start-over-announce")).toHaveTextContent("");
+    fireEvent.click(screen.getByTestId("reset"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(5100); });
+    await vi.waitFor(() => expect(screen.getByTestId("start-over-note")).toHaveTextContent("The held call could not be denied"));
+    expect(calls.filter((call) => call.url.endsWith("/respond"))).toHaveLength(1);
+    expect(calls.filter((call) => call.url === "/api/reset")).toHaveLength(0);
+    // No Reset began, so no workspace barrier may remain after the bounded denial deadline.
+    queue.runs = [DONE("after-refused-reset")];
+    await expect(startRun({ scenarioId: "form-accept-real" })).resolves.toMatchObject({ id: "after-refused-reset" });
+    if (_route === "header") fireEvent.click(screen.getByTestId("reset"));
+    else fireEvent(window, new CustomEvent("lab:top-menu-reset"));
+    await vi.waitFor(() => expect(screen.getByTestId("chat-elicit")).toBeInTheDocument());
+    expect(calls.filter((call) => call.url.endsWith("/respond"))).toHaveLength(1);
+    expect(calls.filter((call) => call.url === "/api/reset")).toHaveLength(0);
+    expect(JSON.parse(sessionStorage.getItem(chatKey)).turns[0].said).toBe("Saved conversation");
+    expect(screen.getByTestId("composer-input")).toHaveValue("controlled draft");
+    expect(screen.getByTestId("start-over-announce")).toHaveTextContent("");
     vi.useRealTimers();
   });
 
@@ -859,6 +912,8 @@ describe("chat-first: the agent is the landing view (criterion 21)", () => {
     fireEvent.click(screen.getByTestId("mode-modal-ok"));
     await type("Show my trip");
     await waitFor(() => expect(screen.getByTestId("chat-elicit")).toBeInTheDocument());
+    sessionStorage.setItem("agent-run.chat:mcp-elicitation-lab", JSON.stringify({ v: 1, turns: [{ said: "Saved conversation", status: "done" }] }));
+    expect(screen.getByTestId("start-over-announce")).toHaveTextContent("");
     fireEvent.click(screen.getByTestId("reset"));
     await waitFor(() => expect(screen.getByTestId("start-over-note")).toHaveTextContent("The held call could not be denied"));
     expect(calls.filter((c) => c.url.endsWith("/respond"))).toHaveLength(1);
@@ -873,6 +928,8 @@ describe("chat-first: the agent is the landing view (criterion 21)", () => {
     expect(screen.getByTestId("turn")).toBeInTheDocument();
     expect(calls.filter((c) => c.url.endsWith("/respond"))).toHaveLength(1);
     expect(calls.filter((c) => c.url === "/api/reset")).toHaveLength(0);
+    expect(JSON.parse(sessionStorage.getItem("agent-run.chat:mcp-elicitation-lab")).turns[0].said).toBe("Saved conversation");
+    expect(screen.getByTestId("start-over-announce")).toHaveTextContent("");
   });
   it.each([
     ["standalone", () => render(<AgentRunTab shellBar={{ brand: { mark: "EL", name: "MCP Elicitation LAB" }, nav: [], onReset: vi.fn() }} />)],

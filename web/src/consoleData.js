@@ -123,6 +123,7 @@ export function hopsOf(run) {
   const safe = redact(run ?? {}, "", source === "real" ? "redact" : "raw");
   const hops = [];
   const result = outcomeOf(run);
+  const parked = run?.status === "awaiting_user" && run.pending;
   const tool = toolOutcomeOf(run);
   const toolCallN = safe.transcript?.findLast((candidate) => candidate.dir === "client→server" && candidate.method === "tools/call")?.n;
   const terminalFallback = safe.transcript?.findLast((m) => m.dir === "server→client" && ["response", "error"].includes(m.kind) && m.n > (toolCallN ?? -Infinity));
@@ -142,7 +143,7 @@ export function hopsOf(run) {
       n: m.n, kind: ["response", "error"].includes(m.kind) ? "response" : "request",
       label: m.method ?? (m.kind === "response" || m.kind === "error" ? "Response" : "Message"), traceparent: m.traceparent ?? null,
       from: m.dir === "client→server" ? CLIENT : SERVER, to: m.dir === "client→server" ? SERVER : CLIENT,
-      verdict, mock: source !== "real", source,
+      verdict: parked && m.method === "elicitation/create" ? "held" : verdict, mock: source !== "real", source,
       // The shared detail redactor also masks URL userinfo in text; keep saved hops identical to
       // what the on-screen form safely lets a presenter copy, rather than exposing it on export.
       request: { text: safeDetail(JSON.stringify(m.json ?? {}, null, 2), source) }, response: null,

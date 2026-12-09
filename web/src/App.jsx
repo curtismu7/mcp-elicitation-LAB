@@ -189,10 +189,12 @@ export default function App() {
         settled();
         setResetFailed(!ok);
         setResetMsg(ok ? "Reset: your workspace's runs are cleared and the diagram boxes are back in place." : "Reset failed on the server; the page was cleared.");
-        await getInfo().catch(() => null);
+        const order = modeOrder.current;
+        const current = ok ? await getInfo().catch(() => null) : null;
+        if (order === modeOrder.current && current?.source && current.source !== mode) await acceptMode(current.source, order);
       }
     } finally { if (resetRequest.current === request) { resetRequest.current = null; setResetPending(false); } settled(); }
-  }, [tab, nextPageOperation]);
+  }, [tab, nextPageOperation, acceptMode, mode]);
   const resetStatus = useCallback(async (message) => {
     setResetMsg(message); setResetFailed(!message.startsWith("Started over"));
     const order = modeOrder.current;

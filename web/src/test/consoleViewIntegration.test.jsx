@@ -206,6 +206,9 @@ describe("published Console and unchanged Details lab integration", () => {
     reset();
     await waitFor(() => expect(resetServer).toHaveBeenCalledTimes(1));
     expect(respond).toHaveBeenCalledExactlyOnceWith("console-run", "cancel");
+    // Cancellation, answer and Show-all extend this same run; reveal identity must not restart.
+    expect(useRevealedHops.mock.calls.some(([options]) => options.runKey === "console-run")).toBe(true);
+    expect(useRevealedHops.mock.calls.map(([options]) => options.runKey)).not.toContain("console-run:parked");
     expect(screen.queryByTestId("chat-elicit")).toBeNull();
     expect(screen.queryByTestId("turn")).toBeNull();
   });

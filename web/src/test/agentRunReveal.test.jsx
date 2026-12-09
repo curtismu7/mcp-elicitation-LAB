@@ -22,11 +22,12 @@ const DONE = {
     { n: 4, dir: "server→client", kind: "response", json: { id: 1, result: { content: [{ type: "text", text: "Booked 4 at Harbour Grill." }] } } }],
 };
 
-afterEach(() => { cleanup(); forgetWorkspace(); sessionStorage.clear(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); forgetWorkspace(); sessionStorage.clear(); vi.useRealTimers(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe("Agent + Evidence real reveal integration", () => {
-  it("reveals the recorded answer after accepting a parked elicitation", async () => {
+  it("completes the recorded answer immediately after Show all steps at a parked elicitation", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.stubEnv("MODE", "production");
     vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
     let completed = false;
     vi.stubGlobal("fetch", vi.fn(async (url) => {
@@ -44,6 +45,7 @@ describe("Agent + Evidence real reveal integration", () => {
     fireEvent.change(input, { target: { value: "Show my trip" } });
     fireEvent.submit(input.closest("form"));
     await waitFor(() => expect(screen.getByTestId("chat-elicit")).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("skip-reveal"));
     expect(screen.getByTestId("evidence-count")).toHaveTextContent("2 of 2 hops");
 
     fireEvent.click(screen.getByRole("button", { name: "Submit (accept)" }));

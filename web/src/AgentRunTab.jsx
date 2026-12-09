@@ -42,6 +42,7 @@ export default function AgentRunTab({ resetKey = 0, resetRequestRef = null, mode
   const resetting = useRef(null);
   const resetListening = useRef(null);
   const failedDenial = useRef(null);
+  const skippedAnswer = useRef(null);
   useEffect(() => () => { operation.current += 1; }, []);
   if (modeSeen.current !== modeOrder.current) { modeSeen.current = modeOrder.current; operation.current += 1; }
   const [startOverKey, setStartOverKey] = useState(0);
@@ -51,7 +52,9 @@ export default function AgentRunTab({ resetKey = 0, resetRequestRef = null, mode
     if (startOverKey) document.querySelector('[data-testid="composer-input"]')?.focus({ preventScroll: true });
   }, [startOverKey]);
   const consoleData = consoleDataOf(run);
-  const live = useRevealedHops({ hops: consoleData.hops, runKey: run ? `${run.id}:${run.status === "awaiting_user" ? "parked" : "complete"}` : "", intervalMs: 900, animate: Boolean(run) });
+  // An answer extends the SAME run: keeping its identity lets the pinned reveal resume from
+  // its hold (including after Show all steps), rather than restarting at the first hop.
+  const live = useRevealedHops({ hops: consoleData.hops, runKey: run?.id ?? "", intervalMs: 900, animate: Boolean(run) });
   useEffect(() => { if (live.last) setSelected(live.last.n); }, [live.revealed, run?.id]);
 
   useEffect(() => {
@@ -85,6 +88,24 @@ export default function AgentRunTab({ resetKey = 0, resetRequestRef = null, mode
   useEffect(() => {
     if (!run || run.status !== "awaiting_user") failedDenial.current = null;
   }, [run]);
+  // Capture the public event before the pinned AgentColumn afterFail listener can clear
+  // the saved chat/draft and announce success. Header clicks already stop at resetShell;
+  // the pinned listener still owns the initial attempt and all ordinary Reset behavior.
+  useEffect(() => {
+    const onReset = (event) => {
+      if (run?.status !== "awaiting_user" || !run.pending || failedDenial.current !== run.id) return;
+      event.stopImmediatePropagation();
+    };
+    window.addEventListener("lab:top-menu-reset", onReset, true);
+    return () => window.removeEventListener("lab:top-menu-reset", onReset, true);
+  }, [run]);
+  // Respect the visitor's Show all request when the shown hold is answered. Repeat the
+  // canonical skip after the new hops commit; a normal answer keeps the shared 900ms resume.
+  useEffect(() => {
+    if (!run || run.id !== skippedAnswer.current || run.status === "awaiting_user") return;
+    skippedAnswer.current = null;
+    live.skip();
+  }, [run, live.skip]);
   const finishTurn = useCallback((id, abandoned = false) => {
     if (!pending.current.delete(id)) return false;
     setBusy(pending.current.size > 0);
@@ -233,9 +254,19 @@ export default function AgentRunTab({ resetKey = 0, resetRequestRef = null, mode
   const decision = live.done && lastReply?.outcome ? { outcome: lastReply.outcome, text: lastReply.text } : null;
   const evidence = <EvidenceColumn
     hops={consoleData.hops} shown={live.shown} started={live.revealed > 0} selected={selected} onSelect={setSelected} onCloseDetail={() => setSelected(null)}
-    working={live.playing} JsonView={Json} onReplay={live.replay} onSkip={live.skip} saveTurns={turns.slice(-1)} runKey={run?.id ?? ""} decision={decision}
+    working={live.playing} JsonView={Json} onReplay={live.replay} onSkip={() => { skippedAnswer.current = run?.id ?? null; live.skip(); }} saveTurns={turns.slice(-1)} runKey={run?.id ?? ""} decision={decision}
   />;
   const shell = shellBar ?? { brand: { mark: "EL", name: "MCP Elicitation LAB", logo: { src: "./branding/ping-identity.svg", alt: "Ping Identity" } } };
+  // The pinned kit's generic afterFail path announces success and clears saved chat before it
+  // reads our refused startOver result. Refuse that second event at the header boundary instead.
+  // The first denial still uses the kit path; only its still-held, already-refused run is gated.
+  const resetShell = {
+    ...shell,
+    onReset: (...args) => {
+      if (run?.status === "awaiting_user" && run.pending && failedDenial.current === run.id) return false;
+      return shell.onReset?.(...args);
+    },
+  };
   const intro = {
     title: "MCP elicitation, from request to answer",
     summary: "An MCP server can pause a tool call to ask you for missing details in form mode, or permission to visit its own page in URL mode. You can accept, decline or cancel; your answer returns to the server so the same tool call can continue. Pick a prompt, follow the recorded wire messages, and inspect only the evidence that run produced.",
@@ -257,7 +288,7 @@ export default function AgentRunTab({ resetKey = 0, resetRequestRef = null, mode
 
   return <ConsoleViews
     labId="/mcp-elicitation-lab/" prompts={prompts} busy={working} onFill={setDraft} onAsk={say}
-    shellBar={shell} agent={agent} usedPrompts={turns.map((turn) => turn.you)}
+    shellBar={resetShell} agent={agent} usedPrompts={turns.map((turn) => turn.you)}
     run={{ hops: consoleData.hops, shown: live.shown, live: heldLive, selected, onSelect: setSelected, runKey: run?.id ?? "", JsonView: Json, decision, mode: run?.source ?? "mock" }}
     layoutProps={{ labId: "/mcp-elicitation-lab/", evidence, onStartOver: startOver, denyHeld, heldAt: "the MCP server" }}
     details={(slot) => <main className="agent-details" id="main" data-testid="agent-details">{slot}</main>}
