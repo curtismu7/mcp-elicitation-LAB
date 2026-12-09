@@ -10,6 +10,7 @@ export default defineConfig({
   server: { host: "127.0.0.1", port: Number(process.env.VITE_PORT) || 6801, strictPort: true, proxy: { "/api": api } },
   test: {
     environment: "jsdom", globals: true, setupFiles: "./src/testSetup.js", testTimeout: 30000,
-    exclude: ["node_modules/**", "dist/**", "src/vendor/hopDetail.test.mjs"],
+    // Shared .mjs suites use node:test through the root npm test phase; Vitest runs JSX suites.
+    exclude: ["node_modules/**", "dist/**", "src/**/*.test.mjs", "src/hopDetail.test.mjs"],
   },
 });
