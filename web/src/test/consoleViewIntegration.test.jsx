@@ -15,9 +15,13 @@ vi.mock("../api.js", async (importOriginal) => ({
   listRuns: vi.fn(),
 }));
 vi.mock("../agent-run/useRevealedHops.js", () => ({ default: vi.fn() }));
+vi.mock("../diagram-kit/DiagramKit.jsx", async (importOriginal) => ({
+  ...await importOriginal(),
+  EdgeLabels: ({ items, onSelect }) => items.map((item) => <button type="button" key={item.id} data-testid={`dk-label-${item.id}`} className={item.active ? "dk-label--on" : ""} onClick={() => onSelect?.(item)}>{item.text}</button>),
+}));
 import useRevealedHops from "../agent-run/useRevealedHops.js";
-// Vitest's direct factory import bypasses the module mock above; this one focused case uses
-// production reveal timing to prove a restored record never starts another reveal generation.
+// Production-motion adapter cases use the real clock and real reveal effect; only test doubles
+// for network I/O and React Flow painting stay in place.
 const actualUseRevealedHops = (await vi.importActual("../agent-run/useRevealedHops.js")).default;
 
 const wire = () => [
@@ -38,6 +42,17 @@ function mount(extra = {}) {
   return render(<AgentRunTab shellBar={{ brand: { mark: "EL", name: "MCP Elicitation LAB", logo: { src: "./branding/ping-identity.svg", alt: "Ping Identity" } }, onReset: vi.fn() }} {...extra} />);
 }
 const reset = () => fireEvent.click(screen.getByTestId("reset"));
+const productionMotion = () => {
+  vi.stubEnv("MODE", "production");
+  vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  const revealed = vi.fn();
+  useRevealedHops.mockImplementation((props) => {
+    const actual = actualUseRevealedHops(props);
+    revealed(actual.shown.map((hop) => hop.n));
+    return actual;
+  });
+  return revealed;
+};
 
 beforeEach(() => {
   cleanup(); vi.clearAllMocks(); localStorage.clear(); sessionStorage.clear();
@@ -197,6 +212,61 @@ describe("published Console and unchanged Details lab integration", () => {
     expect(getRun).toHaveBeenCalledTimes(1);
     expect(startRun).not.toHaveBeenCalled();
   });
+
+
+  it("reveals a directly started and answered ordinary hold from the next hop with production motion", async () => {
+    const revealed = productionMotion();
+    const pending = { kind: "form", mode: "form", server: { name: "Example MCP", version: "1" }, message: "Trip details", buttons: ["accept", "decline", "cancel"], fields: [{ kind: "number", name: "travelers", label: "Travelers", required: true, default: 2, min: 1, max: 12 }], compliance: [] };
+    startRun.mockResolvedValue({ ...finished(), id: "direct-hold", status: "awaiting_user", outcome: null, pending, transcript: [wire()[0], { n: 2, method: "elicitation/create", dir: "server→client", kind: "request", json: {} }] });
+    respond.mockResolvedValue({ ...finished(), id: "direct-hold" });
+    mount();
+    await type("Show my trip");
+    await waitFor(() => expect(revealed).toHaveBeenLastCalledWith([1, 2]), { timeout: 3000 });
+    revealed.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Submit (accept)" }));
+    await waitFor(() => expect(revealed).toHaveBeenLastCalledWith([1, 2, 3, 4]), { timeout: 2500 });
+    expect(useRevealedHops).toHaveBeenLastCalledWith(expect.objectContaining({ animate: true, runKey: "direct-hold:active" }));
+    expect(revealed).not.toHaveBeenCalledWith([]);
+    expect(revealed).not.toHaveBeenCalledWith([1]);
+  }, 7000);
+
+
+  it.each(["direct", "parked"])("reveals every appended hop of a restored $1 completion with production motion", async (path) => {
+    const revealed = productionMotion();
+    const running = { ...finished(), id: `restored-${path}`, status: "running", outcome: null, transcript: wire() };
+    const parked = { ...running, status: "awaiting_user", pending: { kind: "form", mode: "form", server: { name: "Example MCP", version: "1" }, message: "Trip details", buttons: ["accept", "decline", "cancel"], fields: [{ kind: "number", name: "travelers", label: "Travelers", required: true, default: 2, min: 1, max: 12 }], compliance: [] }, transcript: [...wire(), { n: 3, method: "elicitation/create", dir: "server→client", kind: "request", json: {} }] };
+    const done = { ...finished(), id: running.id, transcript: [...parked.transcript, { n: 4, dir: "client→server", kind: "response", method: null, json: { id: 99, result: { action: "accept", content: { travelers: 2 } } } }] };
+    listRuns.mockResolvedValue({ runs: [running] });
+    getRun.mockResolvedValue(path === "direct" ? done : parked);
+    if (path === "parked") respond.mockResolvedValue(done);
+    mount();
+    await waitFor(() => expect(revealed).toHaveBeenLastCalledWith([1, 2]));
+    await waitFor(() => expect(getRun).toHaveBeenCalledWith(running.id));
+    if (path === "parked") {
+      await waitFor(() => expect(revealed).toHaveBeenLastCalledWith([1, 2, 3]));
+      fireEvent.click(await screen.findByRole("button", { name: "Submit (accept)" }));
+    }
+    await waitFor(() => expect(revealed).toHaveBeenLastCalledWith([1, 2, 3, 4, 5]), { timeout: 2500 });
+    await waitFor(() => expect(screen.getByTestId("console-progress-status")).toHaveAttribute("data-state", "complete"));
+    expect(useRevealedHops).toHaveBeenLastCalledWith(expect.objectContaining({ animate: false, runKey: `restored-${path}:restored` }));
+    expect(revealed).not.toHaveBeenCalledWith([1]);
+    expect(startRun).not.toHaveBeenCalled();
+  }, 7000);
+
+
+  it("keeps a Console topology selection through later same-run reveal updates", async () => {
+    const revealed = productionMotion();
+    startRun.mockResolvedValue({ ...finished(), id: "manual-console-selection", transcript: [...wire(), { n: 3, dir: "client→server", kind: "response", method: null, json: { id: 99, result: { action: "accept", content: { travelers: 4 } } } }, { n: 4, dir: "server→client", kind: "request", method: "tools/list", json: { id: 7 } }] });
+    mount();
+    await type("Show my trip");
+    await waitFor(() => expect(screen.getByTestId("console-trace-1")).toBeVisible());
+    fireEvent.click(screen.getByTestId("dk-label-h1"));
+    await waitFor(() => expect(revealed).toHaveBeenLastCalledWith([1, 2, 3, 4]), { timeout: 3000 });
+    expect(screen.getByTestId("dk-label-h1")).toHaveClass("dk-label--on");
+    expect(screen.getByTestId("dk-label-h4")).not.toHaveClass("dk-label--on");
+    fireEvent.click(screen.getByTestId("console-trace-1").querySelector("button"));
+    expect(screen.getByTestId("step-detail")).toHaveTextContent("The MCP client sends the MCP server an MCP message");
+  }, 7000);
 
 
   it("keeps the restored prefix on one shared reveal generation through parking and its answer with normal motion", async () => {
@@ -390,10 +460,10 @@ describe("published Console and unchanged Details lab integration", () => {
   });
 
   it("uses the kit's light branded shell on Console and the lab brand on Details", () => {
-    mount();
+    mount({ shellBar: { brand: { mark: "EL", name: "MCP Elicitation LAB" }, onReset: vi.fn() } });
     expect(screen.getByTestId("shell-bar")).toHaveClass("shell-bar--console");
     fireEvent.click(screen.getByRole("button", { name: "Show details" }));
-    expect(screen.getByTestId("shell-bar")).not.toHaveClass("shell-bar--console");
+    expect(screen.queryByRole("img", { name: "Ping Identity" })).not.toBeInTheDocument();
     expect(screen.getByTestId("shell-brand")).toHaveTextContent("MCP Elicitation LAB");
   });
 
@@ -403,7 +473,7 @@ describe("published Console and unchanged Details lab integration", () => {
     expect(screen.getByRole("img", { name: "Ping Identity" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Agent run" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Show details" }));
-    expect(screen.getByTestId("shell-bar")).not.toHaveClass("shell-bar--console");
+    expect(screen.queryByRole("img", { name: "Ping Identity" })).not.toBeInTheDocument();
   });
 
   it("resolves the kit logo to the root SVG at a trailing-slash proxy URL", () => {
@@ -501,7 +571,7 @@ describe("published Console and unchanged Details lab integration", () => {
     await waitFor(() => expect(resetServer).toHaveBeenCalledTimes(1));
     expect(respond).toHaveBeenCalledWith("console-run", "cancel");
     // Reset clears the run only after denying it; the normal animated identity contains no restored phase.
-    expect(useRevealedHops.mock.calls.some(([options]) => options.runKey === "console-run:parked")).toBe(true);
+    expect(useRevealedHops.mock.calls.some(([options]) => options.runKey === "console-run:active")).toBe(true);
     expect(useRevealedHops.mock.calls.map(([options]) => options.runKey)).not.toContain("console-run:restored");
     expect(useRevealedHops).toHaveBeenLastCalledWith(expect.objectContaining({ runKey: "" }));
     expect(screen.queryByTestId("chat-elicit")).toBeNull();

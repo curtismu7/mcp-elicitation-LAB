@@ -504,6 +504,53 @@ describe("chat-first: the agent is the landing view (criterion 21)", () => {
     expect(screen.getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "true");
   });
 
+  it("restores the newest run when initial Real reconciliation wins the startup race", async () => {
+    const initialInfo = deferred();
+    const initialRuns = deferred();
+    const info = vi.spyOn(api, "getInfo").mockImplementationOnce(() => initialInfo.promise);
+    const history = vi.spyOn(api, "listRuns").mockImplementationOnce(() => initialRuns.promise);
+    try {
+      render(<App />);
+      await ready();
+      // The parent's accepted Real page finishes before the run-history read. This must not be
+      // mistaken for a visitor's later mode change and discard the already-read restoration.
+      initialInfo.resolve({ ...INFO, source: "real", mode: "real" });
+      await act(async () => { await initialInfo.promise; });
+      initialRuns.resolve({ runs: [DONE("restore-after-startup-mode")] });
+      expect(await screen.findByTestId("turn-answer-text")).toHaveTextContent("Booked 4 traveler(s)");
+      expect(screen.queryByTestId("composer-input").closest("form")).not.toBeNull();
+      expect(history).toHaveBeenCalledTimes(1);
+      expect(info).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true");
+    } finally {
+      info.mockRestore();
+      history.mockRestore();
+    }
+  });
+
+  it("criterion 25: the first visitor mode change after ordinary Mock startup still fences Scenarios", async () => {
+    queue.scenarios = SCEN_MOCK;
+    const calls = mockApi();
+    const oldRun = deferred();
+    window.location.hash = "#scenarios";
+    queue.runs = [];
+    const start = vi.spyOn(api, "startRun").mockImplementationOnce(() => oldRun.promise);
+    try {
+      render(<App />);
+      await waitFor(() => expect(screen.getByLabelText("Scenario")).toHaveValue("form-accept"));
+      fireEvent.click(screen.getByRole("button", { name: "Run", exact: true }));
+      await waitFor(() => expect(start).toHaveBeenCalledTimes(1));
+      fireEvent.click(screen.getByTestId("mode-real"));
+      await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"));
+      oldRun.resolve(DONE("must-not-cross-the-first-mode-change"));
+      await act(async () => { await oldRun.promise; });
+      expect(screen.queryByTestId("outcome")).not.toBeInTheDocument();
+      expect(calls.filter((call) => call.url === "/api/scenarios")).toHaveLength(2);
+    } finally {
+      start.mockRestore();
+    }
+  });
+
   it("criterion 25: a newer Mock switch during page reload wins over the prompt's own Real reconcile", async () => {
     let finishLoad;
     const source = vi.spyOn(await import("../api.js"), "getScenarios")

@@ -61,7 +61,7 @@ export default function AgentRunTab({ resetKey = 0, resetRequestRef = null, mode
   const consoleData = consoleDataOf(run);
   // A restored record keeps one reveal generation through running, held and answered states:
   // appended evidence never starts again at hop 1 or replays the restored prefix.
-  const runPhase = restored ? "restored" : run?.status === "awaiting_user" ? "parked" : "complete";
+  const runPhase = restored ? "restored" : "active";
   const live = useRevealedHops({ hops: consoleData.hops, runKey: run ? `${run.id}:${runPhase}` : "", intervalMs: 900, animate: !restored });
   useEffect(() => { if (live.last && followCursor.current) setSelected(live.last.n); }, [live.revealed, run?.id]);
 
@@ -352,7 +352,7 @@ export default function AgentRunTab({ resetKey = 0, resetRequestRef = null, mode
   return <ConsoleViews
     labId="/mcp-elicitation-lab/" prompts={prompts} busy={working} onFill={setDraft} onAsk={say}
     shellBar={resetShell} agent={agent} usedPrompts={turns.map((turn) => turn.you)}
-    run={{ hops: consoleData.hops, shown: live.shown, live: heldLive, selected, onSelect: setSelected, runKey: run?.id ?? "", JsonView: Json, decision, mode: run?.source ?? "mock" }}
+    run={{ hops: consoleData.hops, shown: live.shown, live: heldLive, selected, onSelect: selectStep, runKey: run?.id ?? "", JsonView: Json, decision, mode: run?.source ?? "mock" }}
     layoutProps={{ labId: "/mcp-elicitation-lab/", evidence, onStartOver: startOver, denyHeld, heldAt: "the MCP server" }}
     details={(slot) => <main className="agent-details" id="main" data-testid="agent-details">{slot}</main>}
     intro={intro}

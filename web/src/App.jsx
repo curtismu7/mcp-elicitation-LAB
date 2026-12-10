@@ -67,6 +67,7 @@ export default function App() {
   const [resetFailed, setResetFailed] = useState(false);
   const [liveMsg, setLiveMsg] = useState("");
   const [agentRunActive, setAgentRunActive] = useState(false);
+  const initialModeReconciled = useRef(false);
   const [presenter, setPresenter] = useState(false);
   const [talkOpen, setTalkOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -97,7 +98,11 @@ export default function App() {
     });
   }, []);
   const acceptMode = useCallback((source, order = ++modeOrder.current) => {
-    infoOrder.current += 1; acceptedModeOrder.current = order; nextPageOperation();
+    infoOrder.current += 1; acceptedModeOrder.current = order;
+    // Startup reconciliation is not a visitor's mode change: the Agent must still restore its
+    // newest recorded run while the parent reloads the Real page. Later choices and Reset fence it.
+    if (!initialModeReconciled.current) initialModeReconciled.current = true;
+    else { modeOrder.current = order; nextPageOperation(); }
     setMode(source); setInfo((current) => ({ ...current, source, mode: source, realAvailable: true }));
     setLiveMsg(""); setRun(null); setShown(0); setError(""); clearTimeout(timer.current);
     return refreshModePage(order);
@@ -134,9 +139,10 @@ export default function App() {
     getInfo().then((current) => {
       if (initialInfoOrder !== infoOrder.current) return;
       setInfo(current);
-      if (current.source === "real" && modeOrder.current === 0) return acceptMode("real", ++modeOrder.current);
+      if (current.source === "real" && modeOrder.current === 0) return acceptMode("real", modeOrder.current);
+      initialModeReconciled.current = true;
       setMode("mock");
-    }).catch(() => { if (initialInfoOrder === infoOrder.current) setMode("mock"); });
+    }).catch(() => { if (initialInfoOrder === infoOrder.current) { initialModeReconciled.current = true; setMode("mock"); } });
     getDiagram().then((next) => { if (initialData()) setDiagram(next); }).catch((e) => { if (initialData()) setError(e.message); });
     getTalkTrack().then((t) => setTalk(t.talkTrack)).catch(() => {});
     return () => clearTimeout(timer.current);
