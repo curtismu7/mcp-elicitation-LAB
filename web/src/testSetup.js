@@ -22,6 +22,11 @@ afterEach(() => { try { sessionStorage.clear(); } catch { /* none */ } });
 class RO { observe() {} unobserve() {} disconnect() {} }
 globalThis.ResizeObserver ??= RO;
 globalThis.DOMMatrixReadOnly ??= class { constructor() { this.m22 = 1; } };
+// Non-visual jsdom has no frame scheduler. Do not leave a fit's two-frame geometry check pending forever.
+if (typeof globalThis.requestAnimationFrame !== "function") {
+  globalThis.requestAnimationFrame = (callback) => setTimeout(() => callback(Date.now()), 16);
+  globalThis.cancelAnimationFrame = (id) => clearTimeout(id);
+}
 Element.prototype.scrollIntoView = Element.prototype.scrollIntoView || function scrollIntoView() {};
 // React Flow needs non-zero measurements to render its node buttons in jsdom.
 Object.defineProperties(HTMLElement.prototype, {
