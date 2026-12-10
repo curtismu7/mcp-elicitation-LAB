@@ -1,4 +1,4 @@
-# vendored byte for byte from curtismu7/AI-DEMO-Standalone shared/floating-dialog at 8d20719 (main); re-vendor, do not edit.
+# sha256 of the files apps copy unchanged into web/src/floating-dialog/. Re-pin: shasum -a 256 FloatingDialog.jsx floating-dialog.css floating-dialog.test.jsx geometry.js useFloatingPanel.js
 7f574accc623f04c535a7e82f8df7e71bd78547fa38922542642e7d37e45c62b  FloatingDialog.jsx
 71b7e82a0b83be1a2431f69eba448f5cc358b05219b1e762d4e0e5cdc2227905  floating-dialog.css
 9341b0751a2ace004dfa4eb252a26aa2afcc11191dc4eb5de1100df33e8f3cd2  floating-dialog.test.jsx

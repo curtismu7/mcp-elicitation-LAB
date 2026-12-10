@@ -30,14 +30,17 @@ const liveOf = (hops) => ({
 });
 function mount(extra = {}) {
   // The real ShellBar dispatches the reset event; App's resetKey and duplicate-call guard are covered by App tests.
-  return render(<AgentRunTab shellBar={{ brand: { mark: "EL", name: "MCP Elicitation LAB" }, onReset: vi.fn() }} {...extra} />);
+  return render(<AgentRunTab shellBar={{ brand: { mark: "EL", name: "MCP Elicitation LAB", logo: { src: "./branding/ping-identity.svg", alt: "Ping Identity" } }, onReset: vi.fn() }} {...extra} />);
 }
 const reset = () => fireEvent.click(screen.getByTestId("reset"));
 
 beforeEach(() => {
   cleanup(); vi.clearAllMocks(); localStorage.clear(); sessionStorage.clear();
   window.history.replaceState(null, "", "/");
-  useRevealedHops.mockImplementation(({ hops }) => liveOf(hops));
+  useRevealedHops.mockImplementation(({ hops, ...options }) => {
+    expect(options).toMatchObject({ intervalMs: 900, animate: expect.any(Boolean) });
+    return liveOf(hops);
+  });
   startRun.mockResolvedValue(finished());
 });
 afterEach(() => { cleanup(); document.querySelectorAll("base").forEach((base) => base.remove()); history.replaceState(null, "", "/"); });
@@ -150,6 +153,23 @@ describe("published Console and unchanged Details lab integration", () => {
     expect(startRun).toHaveBeenCalledWith({ scenarioId: id });
   });
 
+  it("offers Show all steps during the Details reveal without replacing its hold boundary", async () => {
+    const skip = vi.fn();
+    let revealing = false;
+    useRevealedHops.mockImplementation(({ hops, ...options }) => {
+      expect(options.intervalMs).toBe(900);
+      return { ...liveOf(hops), revealed: revealing ? 1 : hops.length, shown: revealing ? hops.slice(0, 1) : hops, done: !revealing, playing: revealing, skip };
+    });
+    const { rerender } = mount();
+    fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+    await type("Show my trip");
+    revealing = true;
+    rerender(<AgentRunTab shellBar={{ brand: { mark: "EL", name: "MCP Elicitation LAB" }, onReset: vi.fn() }} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Show all steps" }));
+    expect(skip).toHaveBeenCalledTimes(1);
+    expect(startRun).toHaveBeenCalledTimes(1);
+  });
+
   it("passes the lab reveal controller to Step for an actual partial run and sends no request", async () => {
     let live;
     useRevealedHops.mockImplementation(({ hops }) => {
@@ -179,12 +199,16 @@ describe("published Console and unchanged Details lab integration", () => {
 
   it("Resets a genuinely parked form without fabricating a decline or clearing the server twice", async () => {
     startRun.mockResolvedValueOnce({ ...finished(), status: "awaiting_user", pending: { kind: "form", mode: "form", server: { name: "Example MCP", version: "1" }, message: "Trip details", buttons: ["accept", "decline", "cancel"], fields: [{ kind: "number", name: "travelers", label: "Travelers", required: true, default: 2, min: 1, max: 12 }], compliance: [] }, transcript: wire() });
+    respond.mockResolvedValueOnce({ ...finished(), status: "done" });
     mount();
     await type("Show my trip");
     await waitFor(() => expect(screen.getByTestId("chat-elicit")).toBeInTheDocument());
     reset();
     await waitFor(() => expect(resetServer).toHaveBeenCalledTimes(1));
-    expect(respond).not.toHaveBeenCalled();
+    expect(respond).toHaveBeenCalledExactlyOnceWith("console-run", "cancel");
+    // Cancellation, answer and Show-all extend this same run; reveal identity must not restart.
+    expect(useRevealedHops.mock.calls.some(([options]) => options.runKey === "console-run")).toBe(true);
+    expect(useRevealedHops.mock.calls.map(([options]) => options.runKey)).not.toContain("console-run:parked");
     expect(screen.queryByTestId("chat-elicit")).toBeNull();
     expect(screen.queryByTestId("turn")).toBeNull();
   });
@@ -222,7 +246,7 @@ describe("published Console and unchanged Details lab integration", () => {
     expect(startRun).toHaveBeenCalledTimes(1);
   });
 
-  it("does not resurrect a late answer after shared Reset", async () => {
+  it("blocks shared Reset during a busy answer, then clears the completed run once", async () => {
     startRun.mockResolvedValue({ ...finished(), status: "awaiting_user", pending: { kind: "form", mode: "form", server: { name: "Local SDK", version: "1" }, fields: [], compliance: [], errors: null, requestedSchema: { type: "object", properties: {} } } });
     let finish;
     respond.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
@@ -232,8 +256,14 @@ describe("published Console and unchanged Details lab integration", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Submit (accept)", exact: true }));
     await waitFor(() => expect(respond).toHaveBeenCalledTimes(1));
     reset();
+    await waitFor(() => expect(screen.getByTestId("start-over-note")).toHaveTextContent("An answer to the approval is still on its way"));
+    expect(resetServer).not.toHaveBeenCalled();
+    expect(screen.getByTestId("chat-elicit")).toBeInTheDocument();
     await act(async () => { finish(finished()); await respond.mock.results[0].value; });
-    expect(resetServer).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("Booked 4 traveler(s) on PGA101."));
+    reset();
+    await waitFor(() => expect(resetServer).toHaveBeenCalledTimes(1));
+    expect(respond).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId("turn")).toBeNull();
     expect(screen.queryByTestId("verdict-banner")).toBeNull();
     expect(runActive).toHaveBeenLastCalledWith(false);

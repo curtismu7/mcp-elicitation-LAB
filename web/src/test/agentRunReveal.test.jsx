@@ -3,6 +3,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import AgentRunTab from "../AgentRunTab.jsx";
+import { forgetWorkspace } from "../workspace.js";
 
 const PARKED = {
   id: "resume-run", scenarioId: "form-accept-real", status: "awaiting_user", source: "real",
@@ -21,11 +22,12 @@ const DONE = {
     { n: 4, dir: "server→client", kind: "response", json: { id: 1, result: { content: [{ type: "text", text: "Booked 4 at Harbour Grill." }] } } }],
 };
 
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); forgetWorkspace(); sessionStorage.clear(); vi.useRealTimers(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe("Agent + Evidence real reveal integration", () => {
-  it("reveals the recorded answer after accepting a parked elicitation", async () => {
+  it("completes the recorded answer immediately after Show all steps at a parked elicitation", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.stubEnv("MODE", "production");
     vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
     let completed = false;
     vi.stubGlobal("fetch", vi.fn(async (url) => {
@@ -35,12 +37,15 @@ describe("Agent + Evidence real reveal integration", () => {
       if (path === "/api/runs/resume-run/respond") { completed = true; return { ok: true, json: async () => DONE }; }
       throw new Error(`unexpected request: ${path}`);
     }));
-    sessionStorage.setItem("agentRun.console:mcp-elicitation-lab", JSON.stringify("details"));
+    sessionStorage.removeItem("agentRun.console:mcp-elicitation-lab");
     render(<AgentRunTab />);
+    fireEvent.click(await screen.findByRole("button", { name: "Show details" }));
+    await waitFor(() => expect(screen.getByTestId("agent-details")).toBeInTheDocument());
     const input = screen.getByTestId("composer-input");
     fireEvent.change(input, { target: { value: "Show my trip" } });
     fireEvent.submit(input.closest("form"));
     await waitFor(() => expect(screen.getByTestId("chat-elicit")).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("skip-reveal"));
     expect(screen.getByTestId("evidence-count")).toHaveTextContent("2 of 2 hops");
 
     fireEvent.click(screen.getByRole("button", { name: "Submit (accept)" }));

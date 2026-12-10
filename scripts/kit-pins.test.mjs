@@ -3,15 +3,17 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { checkPin } from './story-checkPin.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
-const KIT_COMMIT = '008fc8cadc89b176d019bdecf0924ee0d7c76e40';
+const KIT_COMMIT = 'd32671d2a12b5f966a7435558ef859138cc7131c';
 const CANONICAL_PINS = {
-  'agent-run': 'd4cf3c5177a661783ba1dc2cfc5b3b50d3ec66272020ff25199cc4e10e7acd76',
+  'agent-run': 'bbe500f09546923cb2e2514342641984d5b6e4e1afc6bdae3df0c37e4eb786a4',
   evidence: '6083dda84cf99a55e92e980d57e5d1585471ee32301458a6c06a8e712bb72070',
-  'top-menu': '2beaf14dc378d7af5a6ebaf7fb39ff47c35b10385ce8e1bda6c24dfbcba89e11',
+  'top-menu': 'a7206a2ff3538b4ee8b373d6a15abafaf06f5cc6829eb09a4649fb52ae403c40',
   'diagram-kit': '601897cf3e347e1222ec977161398685b21b5c9787f6b4690544afa38d48f5ef',
   story: '28521e44b488a7c4c1691b694af958b2b99c07f028bd65937ef201dccbbc42bf',
+  'story-checker': '63bd3eec5f78866c9f1d13f63b28e3d68e8c81b2f24d57e9a1ce9ec72073c179',
   'hop-detail': 'd0c97b557da6ff10903e31c9bf32f5eff8fc8d41729372c11c18edbd46e28415',
 };
 const read = (p) => fs.readFileSync(path.join(root, p));
@@ -65,15 +67,16 @@ test('the complete agent-run and its required story kit match their canonical pi
   // Unpinned canonical companions are consumed by the vendored tests and UI;
   // a pin-only copy that silently drops them is not a working standalone kit.
   for (const [dir, files] of Object.entries({
-    'agent-run': ['README.md'],
+    'agent-run': ['README.md', 'ConsoleViews.jsx'],
     evidence: ['README.md'],
     'top-menu': ['README.md', 'page-scroll-cursor.svg', 'pageScroll.test.jsx'],
     'diagram-kit': ['README.md', 'animation/README.md', 'controls/README.md'],
-    story: ['README.md'],
     'hop-detail': ['README.md', 'hopDetail.mjs', 'hop-catalog.json', 'hopDetail.test.mjs'],
   })) {
     for (const file of files) assert.ok(fs.statSync(path.join(root, `web/src/${dir}/${file}`)).isFile(), `${dir}/${file} canonical companion`);
   }
+  assert.deepEqual(checkPin(root), [], `complete Story copy matches its pin from canonical ${KIT_COMMIT}`);
+  assert.equal(digest('scripts/story-checkPin.mjs'), CANONICAL_PINS['story-checker'], `Story checker matches canonical ${KIT_COMMIT}`);
   for (const [dir, shared] of [['agent-run', 'agent-run'], ['evidence', 'evidence'], ['top-menu', 'top-menu'], ['diagram-kit', 'diagram-kit'], ['story', 'story'], ['hop-detail', 'hop-detail']]) {
     assert.equal(digest(`web/src/${dir}/${dir}.sha256`), CANONICAL_PINS[dir], `${dir} pin matches canonical ${KIT_COMMIT} (${shared})`);
   }

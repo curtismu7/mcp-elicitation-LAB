@@ -2,7 +2,9 @@
 // Each test drives the actual real lab: a real SDK client over loopback Streamable HTTP to a
 // real SDK server, wire tapped into the transcript. The netguard is installed for the whole
 // file: a non-loopback attempt anywhere fails the zero-outbound criterion.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import http from 'node:http';
+import { McpServer } from '@modelcontextprotocol/server';
 import { installNetguard, netguardSelfTest } from '../src/netguard.js';
 import { createRealLab, listRealScenarios, REAL_SCENARIOS } from '../src/real/realRun.js';
 import { createWorkspaces, createRealLabs } from '../src/workspaces.js';
@@ -144,6 +146,54 @@ describe('real mode through the app surface', () => {
     // an early HTTP hit on the wire route is answered by the handler (POST initialize reaches the server)
     lab.reset();
     expect(realLabs.get(run.id)).toBeUndefined();
+  });
+
+  it('reset after server setup opens no late listener or client connection, and the next run works', async () => {
+    let release;
+    const blocked = new Promise((resolve) => { release = resolve; });
+    const originalConnect = McpServer.prototype.connect;
+    const connect = vi.spyOn(McpServer.prototype, 'connect').mockImplementationOnce(async function (...args) {
+      blockedHook = true;
+      await blocked;
+      await originalConnect.apply(this, args);
+    });
+    let blockedHook = false;
+    const sockets = new Set();
+    const originalListen = http.Server.prototype.listen;
+    let wired;
+    const listening = vi.spyOn(http.Server.prototype, 'listen').mockImplementation(function (...args) {
+      this.on('connection', (socket) => sockets.add(socket));
+      if (!wired) wired = new Promise((resolve) => this.once('listening', () => resolve(this)));
+      return originalListen.apply(this, args);
+    });
+    const realLabs = createRealLabs();
+    const lab = createWorkspaces({ realLabs }).get('reset-startup');
+    lab.setMode('real');
+    const starting = lab.start({ scenarioId: 'form-accept-real' });
+    await vi.waitFor(() => expect(blockedHook).toBe(true));
+    expect(lab.real.runIds()).toHaveLength(1);
+    lab.reset();
+    await expect(starting).rejects.toMatchObject({ code: 'workspace_reset' });
+    expect(realLabs.size()).toBe(0);
+    release();
+    await vi.waitFor(() => expect(listening).not.toHaveBeenCalled());
+    expect(sockets.size).toBe(0);
+    expect(lab.real.runIds()).toEqual([]);
+    const next = await lab.start({ scenarioId: 'form-decline-real', autopilot: true });
+    expect(next.status).toBe('done');
+    connect.mockRestore();
+    listening.mockRestore();
+
+    lab.setMode('real');
+    const listeningStart = lab.start({ scenarioId: 'form-accept-real' });
+    const lateServer = await wired;
+    lab.reset();
+    await expect(listeningStart).rejects.toMatchObject({ code: 'workspace_reset' });
+    expect(realLabs.size()).toBe(0);
+    await vi.waitFor(() => expect(lateServer.listening).toBe(false));
+    await vi.waitFor(() => expect([...sockets].every((socket) => socket.destroyed)).toBe(true));
+    expect(lab.real.runIds()).toEqual([]);
+    expect(await lab.start({ scenarioId: 'form-decline-real', autopilot: true })).toMatchObject({ status: 'done' });
   });
 
   it('the app answers /api/info with the real wire available and the gateway check owner-gated; gatewayEnabledFrom reads the flag', () => {

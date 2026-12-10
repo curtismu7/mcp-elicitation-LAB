@@ -101,13 +101,18 @@ return <ConsoleViews labId={LAB_ID} busy={busy}
   agent={agent}
   shellBar={{ brand, mode: { value: mode, onChange: onModeChange }, onReset, theme, fontSize }}
   run={{ hops, shown: live.shown, live, selected, onSelect: setSelected,
-    runKey, JsonView, mode, expectAct }} /* mode is the actual /api/info mode, "mock" or "real" */
+    runKey, JsonView, mode, expectAct, evidenceReady, error, retry: loadEvidence }}
+  /* mode is the actual /api/info mode, "mock" or "real". Optional evidenceReady: false
+     defers prepared evidence; error names a failed evidence request and retry re-requests it. */
   layoutProps={{ labId: LAB_ID, onStartOver, denyHeld, heldAt,
     evidence: <EvidenceColumn hops={hops} shown={live.shown} flowControls={live}
       selected={selected} onSelect={setSelected} JsonView={Json} /* all five views, Decision */ /> }}
   details={(slot) => <>{/* existing page tabs / panels */}{slot}</>}
   overlays={overlays}
   intro={{ title, summary, steps: fourSteps, apis }} />; // lab teaching; neutral defaults fill missing pieces
+
+// Poppy demo only: forward the same opt-in to the kit after re-vendoring.
+// return <ConsoleViews {...consoleProps} poppyFlow />;
 ```
 
 `ConsoleViews.onAsk(text)` receives the committed preset text, while `composer.onSubmit()` receives no argument from a controlled Chat. Wire the former to the existing engine and the latter to `() => ask(draft)` as above. Every submission invokes exactly one of these callers once: presets do not also click Send. The existing engine or test harness owns same-draft dedupe while its `busy` state catches up; busy preset presses send nothing. Mock and recorded-Real harnesses exercise this with typed Send, a view switch, refill/Send and remount.
@@ -121,6 +126,27 @@ return <ConsoleViews labId={LAB_ID} busy={busy}
 ConsoleViews owns placement for Console and Details, not every lab route. A lab whose same mounted agent must survive extra workflow routes owns that placement above them: keep the route host mounted, report the host through a layout-effect callback, and move it without changing its React owner. Only workflow-only routes hide it, with `display:none` and `aria-hidden="true"`; Console and Details never hide it. Do not create a second agent, chat or layout. Evidence is faithful to its own hop source and result: **Local lab**, **Recorded**, **Failed**, **Refused**, simulated or real. The global mode alone cannot promote a lab or simulation into Real, nor manufacture a token, MCP call or policy decision. Adoption spec and checks: `docs/specs/2026-12-08-console-external-shell-adoption.md`.
 
 Every Console has a title, explanation, four numbered steps and a collapsed **Understand the APIs** section. Supply accurate lab-specific `intro.steps` (exactly four) and `intro.apis` to replace the neutral generic defaults; do not invent a protocol or host the lab does not use. Activity entries expose distinct **Request** and **Response** disclosures; each persists while the other is open in the full-screen detail. Activity and Active Tokens have independent saved vertical sizes, each adjustable with a keyboard or the pointer, plus the existing horizontal splitters and collapse controls. Active Tokens reuses `TokensView` and `RawToken`; no lab-specific token viewer. Never add `overflow` or a fixed `max-height` to `.agentcol__dock` (the tall approval/panel content scrolls locally): either would hide **Jump to latest**.
+
+**Optional Poppy request flow:** the default `poppyFlow={false}` keeps generic actor labels, balanced four-actor placement, generic two-actor corridors and measured caption collision avoidance. A Poppy lab passes `poppyFlow` on its existing `<ConsoleViews>` (spread with its other props): `<ConsoleViews {...consoleProps} poppyFlow />`. This enables the You / Personal agent / Company API names and roles, Poppy's four-actor placements for the canonical browser–agent–idp–api cast, unique-known-operation reserved phone caption centres, its named compact routes, and phone reply/sign-in detours. Supplied-graph labels and sublabels always win; repeated operations and unknown routes retain measured placement. Before/reset/mode-empty graphs still show only the supplied topology, with no fabricated run evidence.
+
+At desktop widths the teaching intro uses a compact four-step grid, with its summary and API guide below, without removing any copy. The diagram initially uses 280px on desktop or 360px when first mounted at 1100px and below; it remains resizable from 160–720px. Evidence initially uses 420px on desktop or 600px when first mounted on narrower layouts. Live breakpoint crossings preserve the current heights; saved sizes remain independent and the Chat workspace grows to fit a larger saved value. The desktop goal is a visible Chat heading, composer and Send at 1600×1000 before a run, not suppression of natural page scrolling on shorter screens.
+
+**Poppy PR #95 (head `53de9fd68056c7d1477768d44ea4563fa0965bee`) disposition:**
+
+| Upstream item | Disposition in this shared change |
+|---|---|
+| You / Personal agent / Company API actor names and protocol roles | Carried over behind `poppyFlow`; default registry labels and supplied-graph wording are unchanged. |
+| Four-actor request-flow placement, including two-column compact/phone geometry and the expanded actor passport | Carried over behind `poppyFlow`; the passport readability rule itself was already canonical. |
+| Seven reserved short-caption centres outside phone actor boxes, including Signed call at `{ x: 294, y: 104 }` | Carried over behind `poppyFlow` for unique known operations; repeated/supplied operations retain measured collision avoidance. |
+| Canonical compact named routes and outward discovery/signed-call corridors | Already canonical, retained with or without the flag; Poppy's named routes precede the generic fallback, which remains intact for ordinary two-actor traffic. |
+| Phone Answer and Sign-in detours that clear the actors | Carried over behind `poppyFlow`; unchanged generic routes use the established corridors or measured avoidance. |
+| `EdgeLabels item.at` exact graph-space centres | Already canonical; no diagram-kit change needed. |
+| `FitOpen.fitView` passport-close fitting | Already canonical; no diagram-kit change needed. |
+| Diagram height 480px | Excluded: conflicts with this PR's no-scroll acceptance; desktop starts at 280px and narrower views at 360px, all resizable. |
+| Semantic actor-anchor/presentation restyle | Excluded: unrelated to the compact-flow correction and not required by the activation API. |
+| `AgentColumn.jsx` listed in the upstream change set | Excluded: its diff contains no compact-flow correction; this PR does not change that file. |
+
+Poppy activation therefore requires only the matching canonical `agent-run`/`diagram-kit` re-vendor and `poppyFlow` on `ConsoleViews`; it requires no local edits to either kit, no local corridor constants, and no `AgentColumn` patch. The Poppy PR #95 branch and worktree are read-only references for this inventory.
 
 Mock fixture coverage and Real-mode rendering use recorded/stubbed hops only; the kit never invents a live hop or token. This PR does not perform a live-tenant check or adopt the shell into a lab.
 
