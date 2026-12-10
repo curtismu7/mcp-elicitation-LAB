@@ -6,6 +6,10 @@ The page every standalone `-LAB` with a run engine uses: an agent column (left) 
 Owner decisions 2026-11-28: **"Agent run" is the first and default tab**; the lab's existing tabs stay after it, unchanged;
 the evidence column has five views by default since criterion 26 (2026-12-06): Sequence, Movie reel, Topology, Tokens and Flow, with Sequence still the default view. Spec and decisions: `docs/ui-audit-2026-11-27/UI-STANDARD.md` and criterion 26 of `docs/specs/2026-11-29-final-ui-standard.md`.
 
+## Startup greeting
+
+An empty object-based `starter` and the consumer greeting show exactly **“Welcome to Ping Air Agent, how can I help?”** (`STARTUP_GREETING` in `startupGreeting.js`), also after Reset. The lab's `blurb` remains beneath it in Agent + Evidence. `starter.greeting === false` retains the supplied title only for fixed fixtures or a genuinely different agent. A custom starter node owns its heading and must show the same greeting. Console shows the compact heading in Chat, retaining the complete composer and Send; its longer lab explanation stays in Agent + Evidence. See `docs/specs/2026-12-10-startup-greeting.md`.
+
 ## Vendor it
 Copy every file in this folder into `web/src/agent-run/`, next to `web/src/evidence/`, `web/src/json/` and `web/src/diagram-kit/` (all four
 folders are needed; they import each other by sibling path). Add `import "./agent-run/agent-run.css"`, `@xyflow/react` ^12.12, `motion` **exactly 14.14.0** and `elkjs` **exactly 0.12.2** to the lab's `web/package.json`, with the lockfile updated in the same commit. The stylesheet needs the shared `--flow-canvas`, `--flow-beam-idle`, `--flow-beam-seen`, `--flow-glow`, `--box-dark`, `--on-box` and `--node-rest` tokens (standard 4.1); `standalone-ui.css` currently leaves those tokens to the next adoption change.
