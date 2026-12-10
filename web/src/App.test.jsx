@@ -87,8 +87,11 @@ describe("App", () => {
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("composer-input")).toBeInTheDocument());
     expect(screen.getByTestId("composer-input").tagName).toBe("TEXTAREA");
+    const heading = screen.getByRole("heading", { name: "MCP elicitation, from request to answer" });
     const explanation = screen.getByTestId("console-view").querySelector(".console-summary");
-    expect(explanation).toHaveTextContent("pause a tool call");
+    expect(heading.compareDocumentPosition(explanation) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(explanation).toHaveTextContent("Elicitation means the MCP server can pause a tool call to ask you for missing details or an out-of-band interaction");
+    expect(explanation).toHaveTextContent("can pause a tool call");
     expect(explanation).toHaveTextContent("form mode");
     expect(explanation).toHaveTextContent("URL mode");
     expect(explanation).toHaveTextContent("accept, decline or cancel");
