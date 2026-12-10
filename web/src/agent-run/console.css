@@ -396,6 +396,14 @@
   .console-view .console-chat > .ca-slot { flex: 1 1 0; min-height: 0; }
   .console-view .console-chat > .ca-slot > [data-flow="console"] { flex: 1 1 0; height: auto; min-height: 0; overflow: hidden; }
   .console-view .console-chat > .ca-slot > [data-flow="console"] .agentcol:not(.agentcol--floating):not(.agentcol--window) { height: 100%; min-height: 0; }
+  /* Reserve the padded transcript row in the flex parent too: tall approvals scroll
+     inside their dock instead of covering the 76px Conversation content allowance. */
+  .console-view .console-chat [data-flow="console"] .agentcol__body { min-height: 96px; }
+  .console-view .console-chat [data-flow="console"] .agentcol__scroll { min-height: 96px; }
+  .console-view .console-chat [data-flow="console"] .agentcol__dock { max-height: var(--console-dock-height, none); overflow-y: auto; overscroll-behavior: contain; }
+  .console-view .console-chat [data-flow="console"] .agentcol__beat, .console-view .console-chat [data-flow="console"] .agentcol__panel { flex: 0 0 auto; min-height: 44px; max-height: none; overflow-y: visible; }
+  .console-view .console-chat [data-flow="console"] .agentcol__compose { flex-shrink: 0; }
+  .console-view .console-chat [data-flow="console"] .agentcol__jump { position: sticky; bottom: 0; z-index: 1; }
 }
 /* Actor surfaces stay opaque in every theme; luminous page text on a pale lane fill is unreadable. */
 @media (prefers-color-scheme: dark) {
