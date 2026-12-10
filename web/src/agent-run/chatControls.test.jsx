@@ -7,6 +7,7 @@ import AgentColumn from "./AgentColumn";
 import AgentRunLayout from "./AgentRunLayout";
 import Beat from "./Beat";
 import EvidenceColumn from "./EvidenceColumn";
+import { STARTUP_GREETING } from "./startupGreeting";
 
 // A wide page (900px and up): a harness may stub matchMedia as never matching, which would hide Float and the resize bar.
 const realMatchMedia = window.matchMedia;
@@ -35,7 +36,7 @@ function Lab({ start = [done], held = false, deny, approve = vi.fn(), onStartOve
   return (
     <AgentRunLayout labId={labId} onStartOver={clear} heldAt={heldAt} denyHeld={denyHeld}
       agent={<AgentColumn agent={agent} status={hold ? "held" : busy ? "running" : "done"} beat={beat} turns={turns}
-        starter={{ title: "Hi, I move refunds", blurb: "Pick a prompt" }} chips={{ label: "Try one", items: [{ id: "a", text: "refund $5", onPick: () => {} }] }}
+        starter={{ title: "Hi, I move refunds", blurb: "Pick a prompt", greeting: false }} chips={{ label: "Try one", items: [{ id: "a", text: "refund $5", onPick: () => {} }] }}
         composer={{ kind: "chat", running: busy, onSubmit: (t) => setTurns((x) => [...x, { id: x.length + 1, you: t, text: "ok", steps: [H(1)] }]) }} {...extra} />}
       evidence={noEvidence ? null : ev(turns.length ? [H(1)] : [])} />
   );
@@ -198,6 +199,12 @@ describe("Start over", () => {
     expect(screen.getByTestId("starters")).toHaveTextContent("Hi, I move refunds");
     expect(screen.getByTestId("wtt")).toBeInTheDocument();
     expect(screen.getByTestId("start-over-announce")).toHaveTextContent("Started over");
+    cleanup();
+    render(<Lab onStartOver={f} extra={{ starter: { title: "Other fixture", blurb: "Pick a prompt" } }} />);
+    act(() => { startOver().native(); });
+    await settle();
+    expect(screen.getByTestId("starters")).toHaveTextContent(STARTUP_GREETING);
+    expect(screen.queryByText("refund $5", { selector: ".turn__said" })).toBeNull();
     expect(document.activeElement).toBe(screen.getByTestId("composer-input"));
     expect(screen.queryByTestId("start-over")).toBeNull();
   });

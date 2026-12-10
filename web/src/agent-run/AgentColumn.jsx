@@ -1,4 +1,4 @@
-import { cloneElement, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { cloneElement, isValidElement, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import ToolCallLine from "./ToolCallLine";
 import TurnSteps from "./TurnSteps";
@@ -14,6 +14,7 @@ import { labKey, readJSON, stepsKey, writeJSON } from "./agentPlacement";
 import { useConsumerView } from "./consumerView";
 import { AgentHoldContext, AgentPresetContext } from "./AgentSlot";
 import { clearChat } from "./chatResume";
+import { STARTUP_GREETING } from "./startupGreeting";
 
 // The agent column of the standard agent-run page: header, the Now line, starter or chat turns, a footer (chips), and the composer. It is presentational
 // and slot-based so a lab keeps everything its own column had: it passes what its engine produced and its own pieces, nothing here decides anything.
@@ -22,7 +23,8 @@ import { clearChat } from "./chatResume";
 //   status     "idle"|"ready"|"running"|"waiting"|"held"|"handoff"|"done"|"refused"   the tag in the header (a word, never colour alone)
 //   now        nowOf(live) from ./nowLine.js, or null  the Now line: one sentence of what the run is doing, read from the hops
 //   beat       node, usually <Beat>                  docked above Now and the composer; Send/Run wait until this approval closes
-//   starter    node, or { title, blurb }            shown until the first turn
+//   starter    node, or { title, blurb, greeting? }  shown until the first turn. Omitted and object
+//              starters use the standard greeting; greeting: false retains title. A custom node owns its greeting.
 //   turns      array, and renderTurn(turn) => <li>  the lab's own turn (its replies, hand-off cards, notes); default: one You / AI exchange
 //              default turn fields: { id, you, who, text, outcome, working, workingNode, extra, governance, call, steps }   governance = governanceOf(hops)
 //              steps = this turn's own hops, listed inside the reply (TurnSteps.jsx): the working turn takes the live reveal (live.shown, so it grows);
@@ -705,7 +707,7 @@ export default function AgentColumn({ agent, status = "ready", now: nowProp, bea
     inputRef.current?.focus({ preventScroll: true });
   };
 
-  const start = starter && !turns.length;
+  const start = !turns.length;
   const used = historyOf(composer, turns);
   const promptsBusy = (composer && composer.kind !== "run" ? busyOf(composer, turns) || Boolean(beat) : Boolean(beat)) || Boolean(modalWhy) || Boolean(evidenceHold);
   const place = pl?.place || "dock";
@@ -755,11 +757,11 @@ export default function AgentColumn({ agent, status = "ready", now: nowProp, bea
       <div className="agentcol__body">
         <div className="agentcol__scroll" ref={box} role="region" aria-label="Conversation, scrollable" tabIndex={0} onScroll={onScroll} data-testid="conversation">
           {start ? (
-            starter && starter.title ? (
+            !starter || (Object.getPrototypeOf(Object(starter)) === Object.prototype && !isValidElement(starter) && starter.$$typeof !== Symbol.for("react.portal")) ? (
               <div className="starters" data-testid="starters">
                 <Mark big />
-                <h2 className="starters__title"><span className="step-num" aria-hidden="true">1</span>{starter.title}</h2>
-                <p className="ev-muted">{starter.blurb}</p>
+                <h2 className="starters__title"><span className="step-num" aria-hidden="true">1</span>{starter?.greeting === false ? starter.title : STARTUP_GREETING}</h2>
+                {starter?.blurb && <p className="ev-muted">{starter.blurb}</p>}
               </div>
             ) : starter
           ) : (

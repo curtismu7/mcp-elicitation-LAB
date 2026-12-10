@@ -190,9 +190,15 @@
 [data-flow="console"] > .agentcol-fold > button, [data-flow="console"] > .agentcol-away > button { max-width: 100%; min-height: 44px; }
 [data-flow="console"] > .agentcol-away > button { writing-mode: horizontal-tb; }
 .console-view [data-flow="console"] .agentcol__body { flex: 1 1 min(10rem, 20%); min-height: 0; overflow-anchor: none; }
-.console-view [data-flow="console"] .agentcol__body:has(.starters) { display: none; }
+/* The empty Chat greets in place; its supporting explanation yields to the first-viewport prompt. */
+.console-view [data-flow="console"] .agentcol__body:has(.starters) { flex: 0 0 auto; min-height: 0; }
 .console-view [data-flow="console"] .agentcol__scroll { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; padding: 10px 12px; overflow-y: auto; }
-.console-view [data-flow="console"] .agentcol__scroll > .starters { margin: auto; }
+.console-view [data-flow="console"] .agentcol__scroll:has(> .starters) { min-height: 0; }
+.console-view [data-flow="console"] .agentcol__scroll > .starters { margin: 0; padding: 0; text-align: left; }
+.console-view [data-flow="console"] .agentcol__scroll > .starters > .avatar,
+.console-view [data-flow="console"] .agentcol__scroll > .starters .step-num,
+.console-view [data-flow="console"] .agentcol__scroll > .starters > p { display: none; }
+.console-view [data-flow="console"] .agentcol__scroll > .starters .starters__title { margin: 0; font-size: var(--fs-2, 1rem); line-height: 1.4; }
 .console-view [data-flow="console"] .agentcol__scroll > .turns { margin: auto 0; }
 .console-view [data-flow="console"] .turn { gap: 14px; }
 .console-view [data-flow="console"] .turn__you, .console-view [data-flow="console"] .turn__agent { display: block; }
@@ -451,6 +457,8 @@
   .console-step { min-height: 36px; min-width: 54px; }
   .console-view [data-flow="console"] .turn__body { max-width: 96%; }
   .console-view .console-chat__hint { display: none; }
+  .console-view [data-flow="console"] .agentcol__scroll:has(> .starters) { padding: 4px 12px; }
+  .console-view [data-flow="console"] .agentcol__scroll > .starters .starters__title { font-size: var(--fs-sm, 0.8125rem); line-height: 1.3; }
 }
 /* The horizontal logo needs less room than a lab's long text brand. Keep the destination and mode controls in-view;
    below the top menu's compact threshold this override naturally switches off. */

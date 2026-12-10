@@ -551,6 +551,24 @@ describe("published Console and unchanged Details lab integration", () => {
     expect(respond).not.toHaveBeenCalled();
   });
 
+  it("greets on an empty Console, replaces it with a genuine result and returns it after Reset", async () => {
+    const greeting = "Welcome to Ping Air Agent, how can I help?";
+    mount();
+    expect(screen.getByRole("heading", { name: greeting, exact: true })).toBeInTheDocument();
+    expect(screen.queryByTestId("turn")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+    expect(screen.getByTestId("starters")).toHaveTextContent("Each prompt runs the lab's real SDK wire");
+    fireEvent.click(screen.getByRole("button", { name: "Console view" }));
+    await type("Show my trip");
+    expect(await screen.findByTestId("turn-answer-text")).toHaveTextContent("Booked 4 traveler(s) on PGA101.");
+    expect(screen.queryByText(greeting)).toBeNull();
+    reset();
+    await waitFor(() => expect(resetServer).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("heading", { name: greeting, exact: true })).toBeInTheDocument();
+    expect(screen.queryByTestId("turn")).toBeNull();
+    expect(startRun).toHaveBeenCalledTimes(1);
+  });
+
   it("clears a controlled draft from an empty conversation through the shared Top Menu Reset bridge", async () => {
     mount();
     fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "An unfinished draft" } });
