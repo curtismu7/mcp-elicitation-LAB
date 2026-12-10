@@ -70,7 +70,7 @@ function mockApi() {
   globalThis.fetch = vi.fn(async (url, init) => {
     const clean = String(url).split("?")[0];
     const body = init?.body ? JSON.parse(init.body) : null;
-    calls.push({ url: clean, body, headers: init?.headers ?? {} });
+    calls.push({ url: clean, body, method: init?.method ?? "GET", headers: init?.headers ?? {} });
     if (clean === "/api/info") return ok({ ...INFO, source: queue.infoSource ?? body?.source ?? "mock", mode: queue.infoSource ?? body?.source ?? "mock" });
     if (clean === "/api/scenarios") return ok({ scenarios: queue.scenarios ?? (queue.infoSource === "real" ? REAL_SCEN : SCEN_MOCK), mode: queue.infoSource ?? "mock" });
     if (clean === "/api/spec") return ok(SPEC);
@@ -78,10 +78,15 @@ function mockApi() {
     if (clean === "/api/diagram") return ok(DIAGRAM);
     if (clean === "/api/shelf") return ok({ shelfUrl: null });
     if (clean === "/api/mode") return ok({ source: body?.source ?? "mock", realAvailable: true });
+    if (clean === "/api/runs" && init?.method === "GET") return ok({ runs: queue.list ?? [] });
     if (clean === "/api/runs") {
       const r = queue.runs?.shift();
       if (r instanceof Error) return { ok: false, status: 503, json: async () => ({ message: r.message }) };
       return r ? ok(r) : ok(DONE());
+    }
+    if (clean.startsWith("/api/runs/") && init?.method === "GET") {
+      const r = queue.getRun?.shift();
+      return r ? ok(r) : { ok: false, status: 404, json: async () => ({ error: "not_found" }) };
     }
     if (clean.startsWith("/api/runs/") && clean.endsWith("/respond")) {
       const r = queue.respond?.shift();
@@ -177,10 +182,10 @@ describe("chat-first: the agent is the landing view (criterion 21)", () => {
     await waitFor(() => expect(screen.getByTestId("composer-input")).toHaveValue("Show my trip"));
     expect(screen.getByTestId("composer-input")).toHaveFocus();
     expect(screen.queryByTestId("turn")).toBeNull();
-    expect(calls.filter((c) => c.url === "/api/runs")).toHaveLength(0);
+    expect(calls.filter((c) => c.url === "/api/runs" && c.method === "POST")).toHaveLength(0);
     fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "Show my trip please" } }); // still an editable draft
     expect(screen.getByTestId("composer-input")).toHaveValue("Show my trip please");
-    expect(calls.filter((c) => c.url === "/api/runs")).toHaveLength(0);
+    expect(calls.filter((c) => c.url === "/api/runs" && c.method === "POST")).toHaveLength(0);
     fireEvent.click(screen.getByTestId("composer-send"));
     await waitFor(() => expect(screen.getByTestId("turn")).toHaveTextContent("Show my trip"));
     // The controlled draft retains the submitted text for review; Reset deliberately clears it.
@@ -207,10 +212,10 @@ describe("chat-first: the agent is the landing view (criterion 21)", () => {
     await ready();
     fireEvent.change(screen.getByRole("combobox", { name: "All prompts" }), { target: { value: "form-only-refusal-real" } });
     expect(screen.getByTestId("composer-input")).toHaveValue("Ask for URL mode with a form-only client");
-    expect(calls.filter((c) => c.url === "/api/runs")).toHaveLength(0);
+    expect(calls.filter((c) => c.url === "/api/runs" && c.method === "POST")).toHaveLength(0);
     fireEvent.click(screen.getByTestId("composer-send"));
-    await waitFor(() => expect(calls.filter((c) => c.url === "/api/runs")).toHaveLength(1));
-    expect(calls.find((c) => c.url === "/api/runs").body.scenarioId).toBe("form-only-refusal-real");
+    await waitFor(() => expect(calls.filter((c) => c.url === "/api/runs" && c.method === "POST")).toHaveLength(1));
+    expect(calls.find((c) => c.url === "/api/runs" && c.body).body.scenarioId).toBe("form-only-refusal-real");
     expect(screen.queryByTestId("turns")).not.toHaveTextContent("I can book a flight");
   });
 
@@ -243,7 +248,7 @@ describe("chat-first: the agent is the landing view (criterion 21)", () => {
     await ready();
     await type("Show my trip");
     expect(screen.getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "true");
-    expect(globalThis.fetch.mock.calls.filter(([url]) => String(url) === "/api/runs")).toHaveLength(0);
+    expect(globalThis.fetch.mock.calls.filter(([url, init]) => String(url) === "/api/runs" && init?.method === "POST")).toHaveLength(0);
     acknowledge({ source: "real", realAvailable: true });
     await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"));
     expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true");
@@ -348,13 +353,13 @@ describe("chat-first: the agent is the landing view (criterion 21)", () => {
     fireEvent.click(screen.getByTestId("nav-scenarios"));
     await screen.findByRole("region", { name: "Real diagram" });
     await waitFor(() => expect(screen.getByLabelText("Scenario")).toHaveValue("form-accept-real"));
-    expect(calls.filter((call) => call.url === "/api/runs")).toHaveLength(0);
+    expect(calls.filter((call) => call.url === "/api/runs" && call.method === "POST")).toHaveLength(0);
     expect(screen.queryByTestId("turn")).toBeNull();
     fireEvent.click(screen.getByTestId("nav-agent"));
     await readyDetails();
     await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("nothing run yet"));
     await type("Show my trip");
-    await waitFor(() => expect(calls.filter((call) => call.url === "/api/runs")).toHaveLength(1));
+    await waitFor(() => expect(calls.filter((call) => call.url === "/api/runs" && call.method === "POST")).toHaveLength(1));
     // The next prompt succeeds against the server mode already reflected by the synchronized page.
     expect(postMode).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("Booked 4 traveler(s) on PGA101"));
@@ -381,7 +386,8 @@ describe("chat-first: the agent is the landing view (criterion 21)", () => {
     expect(modeChanged).not.toHaveBeenCalled();
     await type("Show my trip");
     await waitFor(() => expect(screen.getByTestId("chat-elicit")).toBeInTheDocument());
-    expect(modeChanged).toHaveBeenCalledExactlyOnceWith("real");
+    expect(modeChanged).toHaveBeenCalledTimes(1);
+    expect(modeChanged).toHaveBeenCalledWith("real");
     expect(postMode).toHaveBeenCalledTimes(2);
   });
 
@@ -408,7 +414,7 @@ describe("chat-first: the agent is the landing view (criterion 21)", () => {
     await waitFor(() => expect(screen.getByTestId("composer-send")).not.toHaveAttribute("aria-disabled", "true"));
     expect(postMode).toHaveBeenNthCalledWith(2, "mock");
     expect(screen.queryByTestId("chat-elicit")).toBeNull();
-    expect(calls.filter((call) => call.url === "/api/runs")).toHaveLength(0);
+    expect(calls.filter((call) => call.url === "/api/runs" && call.method === "POST")).toHaveLength(0);
   });
 
   it("criterion 25: an old Real acknowledgement cannot beat a newer Mock choice still pending", async () => {
@@ -432,7 +438,7 @@ describe("chat-first: the agent is the landing view (criterion 21)", () => {
     expect(screen.getByTestId("composer-send")).toHaveTextContent("Send");
     fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "Show my trip" } });
     expect(screen.getByTestId("composer-send")).not.toHaveAttribute("aria-disabled", "true");
-    expect(calls.filter((call) => call.url === "/api/runs")).toHaveLength(0);
+    expect(calls.filter((call) => call.url === "/api/runs" && call.method === "POST")).toHaveLength(0);
   });
 
   it("criterion 25: a stale Reset info reply cannot change an explicitly ordered newer Mock choice", async () => {
@@ -468,7 +474,7 @@ describe("chat-first: the agent is the landing view (criterion 21)", () => {
     expect(screen.getByLabelText("Scenario")).toHaveValue("form-accept");
     expect(screen.getByLabelText("Scenario").querySelector('option[value="form-accept-real"]')).toBeNull();
     expect(resetServer).toHaveBeenCalledTimes(1);
-    expect(calls.filter((call) => call.url === "/api/runs")).toHaveLength(1);
+    expect(calls.filter((call) => call.url === "/api/runs" && call.method === "POST")).toHaveLength(1);
     expect(calls.filter((call) => call.url.endsWith("/respond"))).toHaveLength(1);
   });
 
@@ -515,7 +521,7 @@ describe("chat-first: the agent is the landing view (criterion 21)", () => {
     await act(async () => { await Promise.resolve(); });
     source.mockRestore(); // this deferred loader belongs only to this acknowledgement race
     expect(screen.getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "true");
-    expect(calls.filter((call) => call.url === "/api/runs")).toHaveLength(0);
+    expect(calls.filter((call) => call.url === "/api/runs" && call.method === "POST")).toHaveLength(0);
   });
 
   it("criterion 25: an older mode's delayed scenarios and diagram cannot replace the newer Mock page", async () => {
@@ -551,7 +557,7 @@ describe("chat-first: the agent is the landing view (criterion 21)", () => {
     expect(screen.getByLabelText("Scenario").querySelector('option[value="form-accept-real"]')).toBeNull();
     expect(screen.queryByRole("region", { name: "stale Real diagram" })).toBeNull();
     expect(screen.getByRole("region", { name: DIAGRAM.title })).toBeInTheDocument();
-    expect(calls.filter((call) => call.url === "/api/runs")).toHaveLength(0);
+    expect(calls.filter((call) => call.url === "/api/runs" && call.method === "POST")).toHaveLength(0);
     source.mockRestore();
     drawing.mockRestore();
   });
@@ -563,7 +569,8 @@ describe("chat-first: the agent is the landing view (criterion 21)", () => {
     const result = denyHeldRun(PARKED("stalled-cancel"), false, respond);
     await vi.advanceTimersByTimeAsync(5000);
     await expect(result).resolves.toBe(false);
-    expect(respond).toHaveBeenCalledExactlyOnceWith("stalled-cancel", "cancel");
+    expect(respond).toHaveBeenCalledTimes(1);
+    expect(respond).toHaveBeenCalledWith("stalled-cancel", "cancel");
     finishCancel();
     await expect(result).resolves.toBe(false);
     vi.useRealTimers();
@@ -650,7 +657,7 @@ describe("chat-first: the agent is the landing view (criterion 21)", () => {
     await readyDetails();
     await type("what is the weather in Denver");
     await waitFor(() => expect(screen.getAllByTestId("turn-answer-text").length).toBeGreaterThan(0));
-    expect(calls.some((c) => c.url === "/api/runs")).toBe(false);
+    expect(calls.some((c) => c.url === "/api/runs" && c.method === "POST")).toBe(false);
   });
 
   it("criterion 25: a pre-Reset in-flight write keeps its old fence and the next prompt uses the committed generation", async () => {
@@ -667,7 +674,7 @@ describe("chat-first: the agent is the landing view (criterion 21)", () => {
     globalThis.fetch.mockImplementation(async (url, init) => {
       const clean = String(url).split("?")[0];
       const body = init?.body ? JSON.parse(init.body) : null;
-      calls.push({ url: clean, body, headers: init?.headers ?? {} });
+      calls.push({ url: clean, body, method: init?.method ?? "GET", headers: init?.headers ?? {} });
       if (clean === "/api/reset") return new Promise((resolve) => { finishReset = () => { source = "real"; resolve(ok({ reset: true, generation: 1 }, 1)); }; });
       if (clean === "/api/mode") { source = "real"; return ok({ source, realAvailable: true, generation: 1 }, 1); }
       if (clean === "/api/info") return ok({ ...INFO, source, mode: source, generation: source === "real" ? 1 : 0 }, source === "real" ? 1 : 0);
@@ -688,17 +695,17 @@ describe("chat-first: the agent is the landing view (criterion 21)", () => {
     // already-started write separately: it retains its invocation fence instead of being re-stamped.
     const oldWrite = api.startRun({ scenarioId: "form-accept-real" });
     await vi.waitFor(() => expect(finishReset).toBeTypeOf("function"));
-    expect(calls.filter((call) => call.url === "/api/runs")).toHaveLength(1);
+    expect(calls.filter((call) => call.url === "/api/runs" && call.method === "POST")).toHaveLength(1);
     finishReset();
     await oldWrite;
     await waitFor(() => expect(screen.getByTestId("composer-input")).toHaveValue(""));
     fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "Show my trip" } });
     await waitFor(() => expect(screen.getByTestId("composer-send")).not.toHaveAttribute("aria-disabled", "true"));
     fireEvent.click(screen.getByTestId("composer-send"));
-    await waitFor(() => expect(calls.filter((call) => call.url === "/api/runs")).toHaveLength(3));
+    await waitFor(() => expect(calls.filter((call) => call.url === "/api/runs" && call.method === "POST")).toHaveLength(3));
     expect(calls.filter((call) => call.url === "/api/reset")).toHaveLength(1);
-    expect(calls.filter((call) => call.url === "/api/runs")[1].headers["X-Workspace-Generation"]).toBe("1");
-    expect(calls.filter((call) => call.url === "/api/runs")[2].headers["X-Workspace-Generation"]).toBe("1");
+    expect(calls.filter((call) => call.url === "/api/runs" && call.method === "POST")[1].headers["X-Workspace-Generation"]).toBe("1");
+    expect(calls.filter((call) => call.url === "/api/runs" && call.method === "POST")[2].headers["X-Workspace-Generation"]).toBe("1");
     expect(calls.find((call) => call.url.endsWith("/respond"))?.body.action).toBe("cancel");
     await waitFor(() => expect(screen.getAllByTestId("turn-answer-text").length).toBeGreaterThan(0));
   });
@@ -861,7 +868,7 @@ describe("chat-first: the agent is the landing view (criterion 21)", () => {
     expect(screen.queryByTestId("mode-modal")).toBeNull();
     expect(screen.getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("Nothing is claimed about the call");
-    expect(calls.filter(({ url }) => url === "/api/runs")).toHaveLength(0);
+    expect(calls.filter(({ url, method }) => url === "/api/runs" && method === "POST")).toHaveLength(0);
     await waitFor(() => expect(screen.getByTestId("turn")).not.toHaveTextContent("Working on it"));
     const input = screen.getByTestId("composer-input");
     fireEvent.change(input, { target: { value: "Show my trip" } });
@@ -948,13 +955,13 @@ describe("chat-first: the agent is the landing view (criterion 21)", () => {
     expect(screen.getByTestId("composer-send")).toHaveAttribute("aria-disabled", "true");
     fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "Show my trip" } });
     fireEvent.click(screen.getByTestId("composer-send"));
-    expect(calls.filter((c) => c.url === "/api/runs")).toHaveLength(0);
+    expect(calls.filter((c) => c.url === "/api/runs" && c.method === "POST")).toHaveLength(0);
     expect(resetServer).toHaveBeenCalledTimes(1);
     await act(async () => { release(); });
     await type("Show my trip"); // Reset intentionally cleared the earlier draft.
     await waitFor(() => expect(screen.getByTestId("composer-send")).not.toHaveAttribute("aria-disabled", "true"));
     fireEvent.click(screen.getByTestId("composer-send"));
-    await waitFor(() => expect(calls.filter((c) => c.url === "/api/runs")).toHaveLength(1));
+    await waitFor(() => expect(calls.filter((c) => c.url === "/api/runs" && c.method === "POST")).toHaveLength(1));
   });
 
   it("cancels an Agent prompt across Reset while reconciling its successful mode reply", async () => {
@@ -980,7 +987,7 @@ describe("chat-first: the agent is the landing view (criterion 21)", () => {
     await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"));
     // The server kept Real, but the prompt from the invalidated Agent generation cannot restart.
     expect(screen.queryByTestId("turn")).toBeNull();
-    expect(calls.filter((c) => c.url === "/api/runs")).toHaveLength(0);
+    expect(calls.filter((c) => c.url === "/api/runs" && c.method === "POST")).toHaveLength(0);
   });
 
   it("keeps a server Reset failure truthful after the old chat clears", async () => {
@@ -1095,8 +1102,8 @@ describe("Agent-driven Real stays truthful and usable", () => {
       await waitFor(() => expect(screen.getByLabelText("Scenario")).toHaveValue("form-accept-real"));
       expect(screen.getByRole("region", { name: "Real diagram" })).toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: /^Run$/ }));
-      await waitFor(() => expect(globalThis.fetch.mock.calls.filter(([url]) => String(url) === "/api/runs").length).toBe(2));
-      const second = globalThis.fetch.mock.calls.filter(([url]) => String(url) === "/api/runs")[1];
+      await waitFor(() => expect(globalThis.fetch.mock.calls.filter(([url, init]) => String(url) === "/api/runs" && init?.method === "POST").length).toBe(2));
+      const second = globalThis.fetch.mock.calls.filter(([url, init]) => String(url) === "/api/runs" && init?.method === "POST")[1];
       expect(JSON.parse(second[1].body)).toMatchObject({ scenarioId: "form-accept-real" });
     } finally { globalThis.fetch = originalFetch; }
   });

@@ -58,14 +58,15 @@ function mockApi({ runs = [], gate = null } = {}) {
   const queue = [...runs]; const calls = [];
   const reply = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "x-workspace-generation": "0" } });
   globalThis.fetch = vi.fn(async (url, init) => {
-    calls.push({ url, body: init?.body ? JSON.parse(init.body) : null, headers: init?.headers ?? {} });
+    calls.push({ url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(init.body) : null, headers: init?.headers ?? {} });
     const clean = url.split("?")[0];
+    if (clean === "/api/runs" && init?.method === "GET") return reply({ runs: [] });
     if (clean === "/api/mode") { // the server switches the workspace mode (mock | real both succeed)
       return reply({ source: calls[calls.length - 1].body?.source ?? "mock", realAvailable: true });
     }
     if (clean === "/api/gateway-check") return reply({ error: "mock_mode", message: "owner-gated" }, 409);
     const body = clean === "/api/shelf" ? { shelfUrl: null } : clean === "/api/scenarios" ? { scenarios: SCEN } : clean === "/api/spec" ? SPEC : clean === "/api/info" ? INFO : clean === "/api/diagram" ? DIAGRAM : clean === "/api/talk-track" ? { talkTrack: TALK } : clean === "/api/reset" ? { reset: true } : queue.shift();
-    if (gate && (clean === "/api/runs" || clean.includes("/respond"))) await gate; // a run stays in flight until the test opens the gate
+    if (gate && ((clean === "/api/runs" && init?.method === "POST") || clean.includes("/respond"))) await gate; // a run stays in flight until the test opens the gate
     if (body instanceof Error) return reply({ error: "request_failed", message: body.message }, 503);
     return reply(body);
   });
@@ -541,7 +542,7 @@ describe("Reset and the diagram", () => {
     fireEvent.click(screen.getByTestId("reset"));
     expect(runButton()).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(runButton());
-    expect(calls.filter((c) => c.url === "/api/runs")).toHaveLength(0);
+    expect(calls.filter((c) => c.url === "/api/runs" && c.method === "POST")).toHaveLength(0);
     await waitFor(() => expect(release).toBeTypeOf("function"));
     await act(async () => { release(); });
     await screen.findByTestId("reset-scenarios-status");
@@ -549,7 +550,7 @@ describe("Reset and the diagram", () => {
     expect(runButton()).not.toHaveAttribute("aria-disabled", "true");
     fireEvent.click(runButton());
     await waitFor(() => expect(screen.getByTestId("outcome")).toHaveTextContent("fresh result"));
-    expect(calls.filter((c) => c.url === "/api/runs")).toHaveLength(1);
+    expect(calls.filter((c) => c.url === "/api/runs" && c.method === "POST")).toHaveLength(1);
   });
 
   it("reconciles a delayed successful header mode reply after Reset without restoring a run", async () => {
@@ -571,7 +572,7 @@ describe("Reset and the diagram", () => {
     await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"));
     // Reset preserves the server's mode; the successful acknowledged switch must not lie about it.
     await waitFor(() => expect(screen.getByLabelText("Scenario")).toHaveValue("form-accept"));
-    expect(calls.filter((c) => c.url === "/api/runs")).toHaveLength(0);
+    expect(calls.filter((c) => c.url === "/api/runs" && c.method === "POST")).toHaveLength(0);
     expect(globalThis.fetch.mock.calls.filter(([url]) => url === "/api/reset")).toHaveLength(1);
   });
 
@@ -621,7 +622,7 @@ describe("Reset and the diagram", () => {
     expect(screen.queryByRole("option", { name: "Stale Real choice" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Stale Real diagram" })).toBeNull();
     expect(screen.queryByText(/could not be reloaded after the mode switch/)).toBeNull();
-    expect(calls.filter((c) => c.url === "/api/runs")).toHaveLength(0);
+    expect(calls.filter((c) => c.url === "/api/runs" && c.method === "POST")).toHaveLength(0);
   });
 
   it("shows the Scenarios Reset failure visibly and replaces it after a successful retry", async () => {
@@ -679,10 +680,10 @@ describe("Run buttons keep focus: aria-disabled, not disabled", () => {
     expect(runButton()).not.toBeDisabled();
     expect(document.activeElement).toBe(runButton());
     fireEvent.click(runButton()); fireEvent.click(runButton());
-    expect(calls.filter((c) => c.url === "/api/runs")).toHaveLength(1); // the run is still in flight: the extra presses sent nothing
+    expect(calls.filter((c) => c.url === "/api/runs" && c.method === "POST")).toHaveLength(1); // the run is still in flight: the extra presses sent nothing
     open();
     await waitFor(() => expect(runButton()).not.toHaveAttribute("aria-disabled", "true"));
-    expect(calls.filter((c) => c.url === "/api/runs")).toHaveLength(1);
+    expect(calls.filter((c) => c.url === "/api/runs" && c.method === "POST")).toHaveLength(1);
   });
   it("Simulate again is aria-disabled until there is a run", async () => {
     mockApi();
