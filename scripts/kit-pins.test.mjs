@@ -6,9 +6,9 @@ import test from 'node:test';
 import { checkPin } from './story-checkPin.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
-const KIT_COMMIT = '5a9536e2fa79c6573c293cf21dc04c81a6e2486e';
+const KIT_COMMIT = '0ddd8130e979048a1e065772ffca2925f2dea826';
 const CANONICAL_PINS = {
-  'agent-run': 'f429f35cb1525a13e82390bcdbd0b1ec15f232340935406f97a24263d2dd98c7',
+  'agent-run': '278afeed5f40375278c57fc5f65f69709580cdfbb01da9a18295ade5c8ab5adf',
   evidence: '6083dda84cf99a55e92e980d57e5d1585471ee32301458a6c06a8e712bb72070',
   'top-menu': 'a7206a2ff3538b4ee8b373d6a15abafaf06f5cc6829eb09a4649fb52ae403c40',
   'diagram-kit': '601897cf3e347e1222ec977161398685b21b5c9787f6b4690544afa38d48f5ef',
