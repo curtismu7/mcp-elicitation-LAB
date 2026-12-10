@@ -2,7 +2,7 @@ import { workspaceFetch, workspaceGeneration, workspaceReset, nextWorkspaceChang
 
 async function j(res) {
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(body.message || body.reason || body.error || `HTTP ${res.status}`), { code: body.error });
+  if (!res.ok) throw Object.assign(new Error(body.message || body.reason || body.error || `HTTP ${res.status}`), { code: body.error, status: res.status });
   return body;
 }
 const get = (url) => workspaceFetch(url, { method: "GET" }).then(j);
@@ -12,6 +12,8 @@ export const getSpec = () => get("/api/spec");
 export const getInfo = () => get("/api/info");
 export const getDiagram = (name) => get(name === undefined ? "/api/diagram" : `/api/diagram?name=${encodeURIComponent(name)}`);
 export const getTalkTrack = () => get("/api/talk-track");
+export const getRun = (id) => get(`/api/runs/${encodeURIComponent(id)}`);
+export const listRuns = () => get("/api/runs");
 export const startRun = (body) => post("/api/runs", body);
 export const respond = (id, action, content) => post(`/api/runs/${id}/respond`, { action, content });
 export const postMode = (source) => post("/api/mode", { source }, {}, nextWorkspaceChange()).catch(async (error) => {

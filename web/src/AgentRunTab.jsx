@@ -11,8 +11,8 @@ import { governanceOf } from "./agent-run/governance.js";
 import { Json } from "./components/JsonPane.jsx";
 import ClientDialog from "./ClientDialog.jsx";
 import { AIRLINE } from "./brand/airlineBrand.js";
-import { CONSOLE_PROMPT_GROUPS, REAL_SERVER, caseFor, consoleDataOf } from "./consoleData.js";
-import { startRun, respond as apiRespond, resetServer, postMode, getInfo } from "./api.js";
+import { CONSOLE_PROMPT_GROUPS, REAL_SERVER, caseFor, consoleDataOf, promptOf } from "./consoleData.js";
+import { startRun, respond as apiRespond, resetServer, postMode, getInfo, getRun, listRuns } from "./api.js";
 import { workspaceReset } from "./workspace.js";
 
 export { caseFor, consoleDataOf, hopsOf, outcomeOf, promptOf, replyOf } from "./consoleData.js";
@@ -31,12 +31,16 @@ export default function AgentRunTab({ resetKey = 0, resetRequestRef = null, mode
   const [turns, setTurns] = useState([]);
   const [draft, setDraft] = useState("");
   const [run, setRun] = useState(null);
+  const [restored, setRestored] = useState(false);
+  const [pollTick, setPollTick] = useState(0);
   const [selected, setSelected] = useState(null);
+  const followCursor = useRef(true);
   const [busy, setBusy] = useState(false);
   const [resetError, setResetError] = useState("");
   const [resetPending, setResetPending] = useState(false);
   const pending = useRef(new Set());
   const operation = useRef(0);
+  const observedReset = useRef(resetKey);
   const resetOrder = useRef(0);
   const modeSeen = useRef(modeOrder.current);
   const resetting = useRef(null);
@@ -44,6 +48,9 @@ export default function AgentRunTab({ resetKey = 0, resetRequestRef = null, mode
   const failedDenial = useRef(null);
   const skippedAnswer = useRef(null);
   useEffect(() => () => { operation.current += 1; }, []);
+  const clearRun = () => { followCursor.current = true; setRun(null); setRestored(false); setSelected(null); };
+  const selectStep = (n) => { followCursor.current = false; setSelected(n); };
+  const replay = () => { followCursor.current = true; setSelected(live.shown[0]?.n ?? null); live.replay(); };
   if (modeSeen.current !== modeOrder.current) { modeSeen.current = modeOrder.current; operation.current += 1; }
   const [startOverKey, setStartOverKey] = useState(0);
   // Start over remounts the agent's steps preference with its chat. Focus the new controlled
@@ -52,25 +59,80 @@ export default function AgentRunTab({ resetKey = 0, resetRequestRef = null, mode
     if (startOverKey) document.querySelector('[data-testid="composer-input"]')?.focus({ preventScroll: true });
   }, [startOverKey]);
   const consoleData = consoleDataOf(run);
-  // An answer extends the SAME run: keeping its identity lets the pinned reveal resume from
-  // its hold (including after Show all steps), rather than restarting at the first hop.
-  const live = useRevealedHops({ hops: consoleData.hops, runKey: run?.id ?? "", intervalMs: 900, animate: Boolean(run) });
-  useEffect(() => { if (live.last) setSelected(live.last.n); }, [live.revealed, run?.id]);
+  // A restored record keeps one reveal generation through running, held and answered states:
+  // appended evidence never starts again at hop 1 or replays the restored prefix.
+  const runPhase = restored ? "restored" : "active";
+  const live = useRevealedHops({ hops: consoleData.hops, runKey: run ? `${run.id}:${runPhase}` : "", intervalMs: 900, animate: !restored });
+  useEffect(() => { if (live.last && followCursor.current) setSelected(live.last.n); }, [live.revealed, run?.id]);
+
+  // Re-show the newest recorded run without posting or replaying a prompt. The operation fence
+  // and generation header prevent a late read from restoring a run after Reset or a workspace switch.
+  useEffect(() => {
+    let current = true;
+    const generation = operation.current;
+    listRuns().then(({ runs }) => {
+      const recorded = Array.isArray(runs) ? runs[0] : null;
+      if (!current || operation.current !== generation || !recorded) return;
+      const data = consoleDataOf(recorded); const rep = data.reply;
+      const prompt = CONSOLE_PROMPT_GROUPS.flatMap((group) => group.items).find((item) => item.id === recorded.scenarioId)?.text
+        ?? promptOf({ id: recorded.scenarioId, title: "Recorded lab run" });
+      setRun(recorded); setRestored(true);
+      setTurns([{ id: `restored-${recorded.id}`, runId: recorded.id, you: prompt, status: recorded.status,
+        working: recorded.status === "awaiting_user" || recorded.status === "running", who: rep?.who ?? "Agent", outcome: rep?.outcome ?? null,
+        text: rep?.text ?? "", governance: rep ? governanceOf(data.hops) : null }]);
+    }).catch(() => { /* No unreadable record is presented as restored evidence. */ });
+    return () => { current = false; };
+  }, []);
 
   useEffect(() => {
-    if (!resetKey) return;
+    if (!restored || run?.status !== "running") return undefined;
+    let current = true;
+    const generation = operation.current;
+    const timer = setTimeout(() => {
+      getRun(run.id).then((recorded) => {
+        if (!current || operation.current !== generation) return;
+        const data = consoleDataOf(recorded); const rep = data.reply;
+        setRun(recorded);
+        setTurns((items) => items.map((turn) => turn.runId === recorded.id ? { ...turn, status: recorded.status,
+          working: recorded.status === "awaiting_user" || recorded.status === "running", who: rep?.who ?? "Agent", outcome: rep?.outcome ?? null,
+          text: rep?.text ?? "", governance: rep ? governanceOf(data.hops) : null } : turn));
+      }).catch((error) => {
+        if (!current || operation.current !== generation) return;
+        if (error?.status === 404 || error?.code === "not_found") {
+          clearRun();
+          setTurns((items) => items.map((turn) => turn.runId === run.id ? { ...turn, working: false, who: "Lab server", outcome: null, text: "This recorded run is no longer available. Start another prompt to run again." } : turn));
+        }
+      }).finally(() => { if (current && operation.current === generation && run.status === "running") setPollTick((tick) => tick + 1); });
+    }, 500);
+    return () => { current = false; clearTimeout(timer); };
+  }, [restored, run?.id, run?.status, pollTick]);
+
+  useEffect(() => {
+    if (observedReset.current === resetKey) return;
+    observedReset.current = resetKey;
     operation.current += 1; pending.current.clear();
-    setTurns([]); setRun(null); setSelected(null); setBusy(false); setDraft("");
+    setTurns([]); clearRun(); setBusy(false); setDraft("");
   }, [resetKey]);
 
   useEffect(() => {
     const request = resetRequestRef?.current;
     if (request && resetListening.current !== request) {
       resetListening.current = request;
+      // A mount can inherit an in-flight Reset after the resetKey effect above. Invalidate
+      // restoration and hold prompts on that same request, including from Scenarios.
+      operation.current += 1;
+      resetting.current = request;
+      setTurns([]); clearRun(); setBusy(false); setDraft(""); setResetPending(true);
       request.then(() => {
-        if (resetListening.current === request) setResetError("");
+        if (resetListening.current === request) {
+          resetting.current = null;
+          setResetPending(false); setResetError("");
+        }
       }, (e) => {
-        if (resetListening.current === request) setResetError(`Reset failed: ${e?.message || e}`);
+        if (resetListening.current === request) {
+          resetting.current = null;
+          setResetPending(false); setResetError(`Reset failed: ${e?.message || e}`);
+        }
       });
     }
   });
@@ -124,7 +186,7 @@ export default function AgentRunTab({ resetKey = 0, resetRequestRef = null, mode
     const settled = workspaceReset(); // resetServer participates in this same outer barrier
     let barrierReleased = false;
     const releaseBarrier = () => { if (!barrierReleased) { barrierReleased = true; settled(); } };
-    setBusy(false); setTurns([]); setRun(null); setSelected(null); setDraft(""); setResetPending(true); setResetError("");
+    setBusy(false); setTurns([]); clearRun(); setDraft(""); setResetPending(true); setResetError("");
     setStartOverKey((n) => n + 1);
     runActive(false);
     if (info.story) window.dispatchEvent(new CustomEvent("story:view", { detail: { on: false } }));
@@ -186,9 +248,10 @@ export default function AgentRunTab({ resetKey = 0, resetRequestRef = null, mode
       setTurns((t) => t.map((x) => (x.id === id ? { id, you: text, who: "Agent", outcome: null, text: "I can book a flight (a form elicitation), take an API key on the server's own page (URL mode), or replay a captured credential. Try: \"Show my trip\", \"Store my API key\", or \"Replay that credential an hour later\"." } : x)));
       return;
     }
+    operation.current += 1;
     const generation = operation.current;
     const current = () => operation.current === generation;
-    pending.current.add(id); setBusy(true); setRun(null);
+    pending.current.add(id); setBusy(true); clearRun(); followCursor.current = true;
     try {
       const ready = await ensureReal(generation);
       if (!current() || !ready) { finishTurn(id, true); runActive(false); return; }
@@ -219,7 +282,7 @@ export default function AgentRunTab({ resetKey = 0, resetRequestRef = null, mode
       setTurns((t) => t.map((x) => (x.runId === r.id ? { ...x, working: !rep, ...(rep ? { who: rep.who, outcome: rep.outcome, text: rep.text, governance: governanceOf(data.hops), status: r.status } : {}) } : x)));
     } catch (e) {
       if (!current()) return;
-      setRun(null); setSelected(null);
+      clearRun();
       setTurns((t) => t.map((x) => (x.runId === run.id ? { ...x, working: false, who: "Lab server", outcome: "ERROR", text: `The answer did not reach the lab: ${e.message}` } : x)));
     } finally { if (current()) setBusy(false); }
   };
@@ -249,12 +312,12 @@ export default function AgentRunTab({ resetKey = 0, resetRequestRef = null, mode
     beat={parked ? <div className="chat-elicit" data-testid="chat-elicit"><ClientDialog pending={parked.pending} onRespond={(action, content) => answer(action, content)} busy={busy} /></div> : null}
     picker={null}
     panel={resetError ? <p className="agentcol__note notice" data-tone="warn" role="status" data-testid="reset-error"><span className="notice__body">Local clear only. {resetError}</span></p> : null}
-    composer={{ kind: "chat", value: draft, onChange: setDraft, onSubmit: () => say(draft), running: working, maxLength: 400, multiLine: true, placeholder: "Type what the passenger would say", suggestions: { label: "All prompts", items: prompts }, step: { disabled: !stepEnabled, onStep: () => { if (stepEnabled) live.stepForward(); }, title: stepEnabled ? "Reveal one entry from the current run; sends nothing" : live.held ? "The current step is held; answer its elicitation before revealing another entry" : "Available while an existing run is paused with another entry to reveal" } }}
+    composer={{ kind: "chat", value: draft, onChange: setDraft, onSubmit: () => say(draft), running: working, maxLength: 400, multiLine: true, placeholder: "Type what the passenger would say", suggestions: { label: "All prompts", items: prompts }, step: { disabled: !stepEnabled, onStep: () => { if (stepEnabled) { followCursor.current = false; live.stepForward(); } }, title: stepEnabled ? "Reveal one entry from the current run; sends nothing" : live.held ? "The current step is held; answer its elicitation before revealing another entry" : "Available while an existing run is paused with another entry to reveal" } }}
   />;
   const decision = live.done && lastReply?.outcome ? { outcome: lastReply.outcome, text: lastReply.text } : null;
   const evidence = <EvidenceColumn
-    hops={consoleData.hops} shown={live.shown} started={live.revealed > 0} selected={selected} onSelect={setSelected} onCloseDetail={() => setSelected(null)}
-    working={live.playing} JsonView={Json} onReplay={live.replay} onSkip={() => { skippedAnswer.current = run?.id ?? null; live.skip(); }} saveTurns={turns.slice(-1)} runKey={run?.id ?? ""} decision={decision}
+    hops={consoleData.hops} shown={live.shown} started={live.revealed > 0} selected={selected} onSelect={selectStep} onCloseDetail={() => setSelected(null)}
+    working={live.playing} JsonView={Json} onReplay={replay} onSkip={() => { skippedAnswer.current = run?.id ?? null; live.skip(); }} saveTurns={turns.slice(-1)} runKey={run?.id ?? ""} decision={decision}
   />;
   const shell = shellBar ?? { brand: { mark: "EL", name: "MCP Elicitation LAB", logo: { src: "./branding/ping-identity.svg", alt: "Ping Identity" } } };
   // The pinned kit's generic afterFail path announces success and clears saved chat before it
@@ -269,7 +332,7 @@ export default function AgentRunTab({ resetKey = 0, resetRequestRef = null, mode
   };
   const intro = {
     title: "MCP elicitation, from request to answer",
-    summary: "An MCP server can pause a tool call to ask you for missing details in form mode, or permission to visit its own page in URL mode. You can accept, decline or cancel; your answer returns to the server so the same tool call can continue. Pick a prompt, follow the recorded wire messages, and inspect only the evidence that run produced.",
+    summary: "Elicitation means the MCP server can pause a tool call to ask you for missing details or an out-of-band interaction. In form mode, it asks for structured input; in URL mode, it asks permission to visit its own page. You can accept, decline or cancel; your answer returns to the server so the same tool call can continue. Pick a prompt, follow the recorded wire messages, and inspect only the evidence that run produced.",
     steps: [
       { label: "Ask", text: "A passenger prompt selects one of this lab’s five existing scenarios." },
       { label: "Elicit", text: "The local MCP server requests a form or URL-mode interaction when the scenario needs it." },
@@ -289,7 +352,7 @@ export default function AgentRunTab({ resetKey = 0, resetRequestRef = null, mode
   return <ConsoleViews
     labId="/mcp-elicitation-lab/" prompts={prompts} busy={working} onFill={setDraft} onAsk={say}
     shellBar={resetShell} agent={agent} usedPrompts={turns.map((turn) => turn.you)}
-    run={{ hops: consoleData.hops, shown: live.shown, live: heldLive, selected, onSelect: setSelected, runKey: run?.id ?? "", JsonView: Json, decision, mode: run?.source ?? "mock" }}
+    run={{ hops: consoleData.hops, shown: live.shown, live: heldLive, selected, onSelect: selectStep, runKey: run?.id ?? "", JsonView: Json, decision, mode: run?.source ?? "mock" }}
     layoutProps={{ labId: "/mcp-elicitation-lab/", evidence, onStartOver: startOver, denyHeld, heldAt: "the MCP server" }}
     details={(slot) => <main className="agent-details" id="main" data-testid="agent-details">{slot}</main>}
     intro={intro}

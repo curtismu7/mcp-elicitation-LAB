@@ -45,7 +45,7 @@ describe("Agent + Evidence real reveal integration", () => {
     fireEvent.change(input, { target: { value: "Show my trip" } });
     fireEvent.submit(input.closest("form"));
     await waitFor(() => expect(screen.getByTestId("chat-elicit")).toBeInTheDocument());
-    fireEvent.click(screen.getByTestId("skip-reveal"));
+    fireEvent.click(await screen.findByTestId("skip-reveal"));
     expect(screen.getByTestId("evidence-count")).toHaveTextContent("2 of 2 hops");
 
     fireEvent.click(screen.getByRole("button", { name: "Submit (accept)" }));
