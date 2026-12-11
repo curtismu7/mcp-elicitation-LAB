@@ -107,6 +107,12 @@ describe("published Console and unchanged Details lab integration", () => {
     expect(screen.queryByTestId("console-empty-run")).toBeNull();
     expect(document.querySelector('.react-flow__node[data-id="agent"]')).toBeInTheDocument();
     expect(document.querySelector('.react-flow__node[data-id="mcp"]')).toBeInTheDocument();
+    expect(Number(screen.getByRole("separator", { name: "Diagram height" }).getAttribute("aria-valuenow"))).toBeGreaterThan(120);
+    for (const name of ["Agent activity", "Active Tokens"]) {
+      expect(screen.getByRole("region", { name })).toHaveTextContent("No content");
+      expect(screen.getByRole("region", { name }).style.getPropertyValue("--console-panel-height")).toBe("96px");
+      expect(screen.getByRole("region", { name }).querySelector("ol")).toBeNull();
+    }
     expect(useRevealedHops).toHaveBeenLastCalledWith(expect.objectContaining({ animate: false, runKey: "newest-recorded-run:restored" }));
     expect(startRun).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Show details" }));
@@ -259,12 +265,13 @@ describe("published Console and unchanged Details lab integration", () => {
     startRun.mockResolvedValue({ ...finished(), id: "manual-console-selection", transcript: [...wire(), { n: 3, dir: "client→server", kind: "response", method: null, json: { id: 99, result: { action: "accept", content: { travelers: 4 } } } }, { n: 4, dir: "server→client", kind: "request", method: "tools/list", json: { id: 7 } }] });
     mount();
     await type("Show my trip");
-    await waitFor(() => expect(screen.getByTestId("console-trace-1")).toBeVisible());
+    await waitFor(() => expect(screen.getByTestId("dk-label-h1")).toBeVisible());
+    expect(screen.queryByTestId("console-trace-1")).toBeNull();
     fireEvent.click(screen.getByTestId("dk-label-h1"));
     await waitFor(() => expect(revealed).toHaveBeenLastCalledWith([1, 2, 3, 4]), { timeout: 3000 });
     expect(screen.getByTestId("dk-label-h1")).toHaveClass("dk-label--on");
     expect(screen.getByTestId("dk-label-h4")).not.toHaveClass("dk-label--on");
-    fireEvent.click(screen.getByTestId("console-trace-1").querySelector("button"));
+    fireEvent.click(screen.getByRole("button", { name: "Show details" }));
     expect(screen.getByTestId("step-detail")).toHaveTextContent("The MCP client sends the MCP server an MCP message");
   }, 7000);
 
@@ -562,10 +569,12 @@ describe("published Console and unchanged Details lab integration", () => {
     await type("Show my trip");
     expect(await screen.findByTestId("turn-answer-text")).toHaveTextContent("Booked 4 traveler(s) on PGA101.");
     expect(screen.queryByText(greeting)).toBeNull();
+    expect(Number(screen.getByRole("separator", { name: "Diagram height" }).getAttribute("aria-valuenow"))).toBeGreaterThan(120);
     reset();
     await waitFor(() => expect(resetServer).toHaveBeenCalledTimes(1));
     expect(screen.getByRole("heading", { name: greeting, exact: true })).toBeInTheDocument();
     expect(screen.queryByTestId("turn")).toBeNull();
+    expect(screen.getByTestId("console-diagram-canvas")).toHaveStyle({ height: "120px" });
     expect(startRun).toHaveBeenCalledTimes(1);
   });
 
@@ -680,9 +689,9 @@ describe("published Console and unchanged Details lab integration", () => {
     await type("Show my trip");
     await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("[redacted]"));
     expect(document.body).not.toHaveTextContent("fake-wire-token");
-    fireEvent.click(screen.getByRole("button", { name: /^Expand step 1\b/ }));
-    expect(document.body).not.toHaveTextContent("fake-wire-token");
     fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+    fireEvent.click(screen.getByTestId("row-1"));
+    expect(screen.getByTestId("step-detail")).toHaveTextContent("The MCP client sends the MCP server an MCP message");
     expect(document.body).not.toHaveTextContent("fake-wire-token");
   });
 });

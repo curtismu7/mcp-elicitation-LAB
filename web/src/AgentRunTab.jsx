@@ -350,7 +350,7 @@ export default function AgentRunTab({ resetKey = 0, resetRequestRef = null, mode
   };
 
   return <ConsoleViews
-    labId="/mcp-elicitation-lab/" prompts={prompts} busy={working} onFill={setDraft} onAsk={say}
+    labId="/mcp-elicitation-lab/" consoleEvidence="placeholder" prompts={prompts} busy={working} onFill={setDraft} onAsk={say}
     shellBar={resetShell} agent={agent} usedPrompts={turns.map((turn) => turn.you)}
     run={{ hops: consoleData.hops, shown: live.shown, live: heldLive, selected, onSelect: selectStep, runKey: run?.id ?? "", JsonView: Json, decision, mode: run?.source ?? "mock" }}
     layoutProps={{ labId: "/mcp-elicitation-lab/", evidence, onStartOver: startOver, denyHeld, heldAt: "the MCP server" }}
