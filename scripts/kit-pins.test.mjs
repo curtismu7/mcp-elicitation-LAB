@@ -6,13 +6,13 @@ import test from 'node:test';
 import { checkPin } from './story-checkPin.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
-const KIT_COMMIT = '3f215b15e2473c745c4cb41d098ec2502c4c172b';
+const KIT_COMMIT = 'uncommitted AI-DEMO-Standalone fix/console-diagram-readability candidate; last merged base bea8d4ddef28e8b6fe2df3403a3c0418b5073023';
 const CANONICAL_PINS = {
-  'agent-run': 'cd0a14e7587a35c026e36548bc5eaa64c6a11920f1d47ae6d60203443fff0192',
+  'agent-run': 'bc769863afd8d69d980466eba1f052f12ffc630fc624c3d937f29fbd37445d8c',
   evidence: '6083dda84cf99a55e92e980d57e5d1585471ee32301458a6c06a8e712bb72070',
   'top-menu': 'a7206a2ff3538b4ee8b373d6a15abafaf06f5cc6829eb09a4649fb52ae403c40',
-  'diagram-kit': '601897cf3e347e1222ec977161398685b21b5c9787f6b4690544afa38d48f5ef',
-  story: '28521e44b488a7c4c1691b694af958b2b99c07f028bd65937ef201dccbbc42bf',
+  'diagram-kit': '13b5db74a608ee5d2fc1df4af5cf929b5d6608a408dd416948d4bf6d86a3ff4b',
+  story: '9f4215ddec5b3d261c6a03fb6dfb74ace53d3bf7335f07f38b9c5254bc91604b',
   'story-checker': '63bd3eec5f78866c9f1d13f63b28e3d68e8c81b2f24d57e9a1ce9ec72073c179',
   'hop-detail': 'd0c97b557da6ff10903e31c9bf32f5eff8fc8d41729372c11c18edbd46e28415',
 };

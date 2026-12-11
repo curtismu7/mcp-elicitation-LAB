@@ -2,7 +2,7 @@
 // React Flow does not render edges in jsdom (nothing is measured), so the arrow's own drawing is checked in a real browser.
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ReactFlow, ReactFlowProvider, useReactFlow } from "@xyflow/react";
+import { ReactFlow, ReactFlowProvider, useReactFlow, useStoreApi } from "@xyflow/react";
 import { ArrowNoLabel, EdgeLabels, FitOpen, Passport, PassportActions } from "./DiagramKit.jsx";
 import { boxPassport, sidePoint } from "./diagramKit.js";
 
@@ -81,6 +81,55 @@ describe("EdgeLabels", () => {
     const onSelect = vi.fn(); mount({ onSelect });
     expect(label("e0").className).toContain("dk-label--click");
     fireEvent.click(label("e1")); expect(onSelect).toHaveBeenCalledTimes(1); expect(onSelect.mock.calls[0][0].id).toBe("e1");
+  });
+  it("reports committed graph-space label rectangles without affecting ordinary consumers", () => {
+    const onPlacementChange = vi.fn();
+    mount({ onPlacementChange });
+    expect(onPlacementChange).toHaveBeenCalled();
+    const placed = onPlacementChange.mock.calls.at(-1)[0];
+    expect([...placed.keys()]).toEqual(["e0", "e1", "e2"]);
+    for (const rect of placed.values()) {
+      expect([rect.x, rect.y, rect.w, rect.h].every(Number.isFinite)).toBe(true);
+      expect(rect.w).toBeGreaterThan(0);
+      expect(rect.h).toBeGreaterThan(0);
+    }
+  });
+  it("replaces a committed caption when a dragged internal node keeps its object identity", () => {
+    const onPlacementChange = vi.fn();
+    let flow;
+    function ReadFlow() { flow = useStoreApi(); return null; }
+    render(<ReactFlowProvider><ReactFlow nodes={nodes} edges={[]}><ReadFlow /><EdgeLabels items={items.slice(0, 1)} pointFor={sidePoint} onPlacementChange={onPlacementChange} /></ReactFlow></ReactFlowProvider>);
+    const first = onPlacementChange.mock.calls.at(-1)[0].get("e0");
+    // A browser measurement adopts fresh dimensions, then XYDrag mutates just its internals.
+    act(() => {
+      const { setNodes } = flow.getState();
+      setNodes(nodes.map((node) => ({ ...node, measured: { width: 150, height: 56 } })));
+    });
+    const measured = onPlacementChange.mock.calls.at(-1)[0].get("e0");
+    // XYDrag mutates internals in place; setNodes later preserves an identical userNode.
+    act(() => {
+      const { nodeLookup, nodes: current, setNodes } = flow.getState();
+      const internal = nodeLookup.get("b");
+      internal.internals.positionAbsolute = { x: 700, y: 220 };
+      setNodes(current);
+    });
+    const moved = onPlacementChange.mock.calls.at(-1)[0].get("e0");
+    expect(measured.x).toBeGreaterThan(200); // the measured 150px-wide endpoints changed from the fallback
+    expect(first).not.toEqual(measured);
+    expect(moved).not.toEqual(measured);
+  });
+  it("does not recompute placements for an equivalent inline endpoint callback", () => {
+    const onPlacementChange = vi.fn();
+    const { rerender } = render(
+      <ReactFlowProvider><ReactFlow nodes={nodes} edges={[]}><EdgeLabels items={items} pointFor={(box, handle) => sidePoint(box, handle)} onPlacementChange={onPlacementChange} /></ReactFlow></ReactFlowProvider>,
+    );
+    const calls = onPlacementChange.mock.calls.length;
+    const first = onPlacementChange.mock.calls.at(-1)[0];
+    rerender(
+      <ReactFlowProvider><ReactFlow nodes={nodes} edges={[]}><EdgeLabels items={items} pointFor={(box, handle) => sidePoint(box, handle)} onPlacementChange={onPlacementChange} /></ReactFlow></ReactFlowProvider>,
+    );
+    expect(onPlacementChange.mock.calls.length).toBe(calls);
+    expect(onPlacementChange.mock.calls.at(-1)[0]).toBe(first);
   });
   it("places the labels clear of each other", () => {
     mount();

@@ -89,6 +89,62 @@ describe("Topology", () => {
     expect(pos()).toEqual(before);
   });
 
+  it("installs a same-run cast addition after a drag without moving the dragged actor", () => {
+    const first = [H(1, "agent", "gateway")];
+    const other = [...first, H(2, "gateway", "mcp")];
+    const { rerender } = render(<TopologyView hops={first} shown={first} selected={null} onSelect={() => {}} runKey="drag-added-cast" />);
+    act(() => { rf.last.onNodesChange([{ type: "position", id: "agent", dragging: true, position: { x: 5, y: 5 } }]); });
+    expect(pos()).not.toHaveProperty("mcp");
+    rerender(<TopologyView hops={other} shown={other} selected={null} onSelect={() => {}} runKey="drag-added-cast" />);
+    expect(pos()).toHaveProperty("mcp");
+    expect(pos().agent).toEqual({ x: 5, y: 5 });
+    expect(rf.last.edges.some((edge) => edge.target === "mcp")).toBe(true);
+  });
+
+  it("keeps every hook and the dragged actor when the same cast's measured width changes", () => {
+    phoneViewport = true;
+    let observe;
+    let width = 500;
+    let listensToMedia;
+    vi.stubGlobal("matchMedia", (query) => ({
+      get matches() { return /max-width/.test(query) && ((query.includes("600") && width <= 600) || (query.includes("900") && width <= 900)); },
+      media: query,
+      addEventListener(_event, callback) { listensToMedia = callback; },
+      removeEventListener() {},
+    }));
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback) { observe = callback; }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    });
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+      configurable: true,
+      get() { return this.classList.contains("tp-canvas") ? width : 0; },
+    });
+    const hops = [H(1, "agent", "gateway")];
+    const rendered = render(<TopologyView hops={hops} shown={hops} selected={null} onSelect={() => {}} fitRoutes runKey="drag-resize" />);
+    act(() => { rf.last.onNodesChange([{ type: "position", id: "agent", dragging: true, position: { x: 5, y: 5 } }]); });
+    const before = pos();
+    width = 350;
+    // The source must never satisfy the guarded reflow path with an early return:
+    // unlike a test mock, production has subsequent React Flow hooks to violate.
+    const source = fs.readFileSync(path.join(process.cwd(), "src", "agent-run", "TopologyView.jsx"), "utf8");
+    const guard = source.slice(source.indexOf("if (previousLayout !== nodePositionsKey)"), source.indexOf("const { fitView: fitNodes }"));
+    expect(guard).not.toMatch(/\breturn\s*;/);
+    // A hop-derived graph change reconciles before ResizeObserver's same-width paint.
+    const next = hops.map((hop) => ({ ...hop, title: "Width reflow after drag" }));
+    rendered.rerender(<TopologyView hops={next} shown={next} selected={null} onSelect={() => {}} fitRoutes runKey="drag-resize" />);
+    act(() => {
+      observe([{ contentRect: { width, height: 434 } }]);
+      listensToMedia();
+    });
+    expect(rf.last.nodes.map((node) => node.id)).toEqual(["agent", "gateway"]);
+    expect(pos().agent).toEqual({ x: 5, y: 5 });
+    expect(pos().gateway).toEqual(before.gateway);
+    expect(screen.getByTestId("topology-canvas")).toBeInTheDocument();
+  });
+
   it("recomputes automatic supplied-graph height after dragging an actor in either direction", () => {
     const graph = { nodes: [{ id: "app", x: 0, y: 0 }, { id: "as1", x: 300, y: 0 }], edges: [{ id: "request", source: "app", target: "as1", straight: true }] };
     const onGeometryChange = vi.fn();
@@ -96,8 +152,8 @@ describe("Topology", () => {
     const initial = onGeometryChange.mock.calls.at(-1)[0];
     expect(initial).toBe(120);
     act(() => { rf.last.onNodesChange([{ type: "position", id: "app", dragging: true, position: { x: 8, y: 1000 } }]); });
-    // A dragged desktop actor can grow the automatic canvas to its established 420px cap.
-    expect(onGeometryChange.mock.calls.at(-1)[0]).toBe(420);
+    // A dragged desktop actor grows the automatic canvas to the resize ceiling.
+    expect(onGeometryChange.mock.calls.at(-1)[0]).toBe(720);
     act(() => { rf.last.onNodesChange([{ type: "position", id: "app", dragging: false, position: { x: 8, y: 0 } }]); });
     expect(onGeometryChange.mock.calls.at(-1)[0]).toBe(initial);
   });

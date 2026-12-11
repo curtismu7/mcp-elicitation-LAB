@@ -183,6 +183,20 @@ describe("placing the labels", () => {
     expect(before).toBeGreaterThan(20); // the scenes are crowded enough to matter
     expect(after).toBeLessThan(before / 4);
   });
+  it("clears actors and captions after using a full-width actor pitch", () => {
+    const boxes = [
+      { id: "agent", x: 0, y: 0, w: 190, h: 73 },
+      { id: "mcp", x: 240, y: 0, w: 190, h: 71 },
+      { id: "page", x: 480, y: 0, w: 190, h: 71 },
+    ];
+    const edges = [
+      { id: "h1", text: "tools/call", from: [190, 36.5, Position.Right], to: [240, 35.5, Position.Left], prefer: 16, size: { w: 190, h: 87 } },
+      { id: "h2", text: "The answer", from: [335, 71, Position.Bottom], to: [95, 73, Position.Bottom], sag: 44, prefer: -16, size: { w: 190, h: 71 } },
+    ];
+    const placed = [...placeLabels({ edges, boxes }).values()].map((r) => ({ x: r.x - r.w / 2, y: r.y - r.h / 2, w: r.w, h: r.h }));
+    for (const label of placed) for (const actor of boxes) expect(label.x + label.w <= actor.x - 1 || actor.x + actor.w <= label.x - 1 || label.y + label.h <= actor.y - 1 || actor.y + actor.h <= label.y - 1).toBe(true);
+    expect(labelOverlaps(new Map(placeLabels({ edges, boxes })))).toBe(0);
+  });
 });
 
 // Mock v2 acceptance (2026-12-06, finding 2): an arrow that would run behind another box, or over an arrow already drawn, arcs above (top to
